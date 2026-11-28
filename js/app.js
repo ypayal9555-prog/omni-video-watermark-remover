@@ -573,7 +573,7 @@
     syncLabels();
     readSettings();
     detection = null;
-    el.applyStatus.textContent = "Reset to Erasio defaults.";
+    el.applyStatus.textContent = "Reset to default settings.";
     publishConfig().catch(() => {});
   }
 
