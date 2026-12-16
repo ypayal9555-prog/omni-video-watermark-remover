@@ -2,6 +2,8 @@
   "use strict";
 
   const STORAGE_KEY = "omni-purify-settings-v1";
+  const PIN_KEY = "omni-purify-pin-v1";
+  const ONBOARD_KEY = "omni-purify-onboard-v1";
   const $ = (id) => document.getElementById(id);
 
   const el = {
@@ -95,6 +97,7 @@
     dropOverlay: $("dropOverlay"),
     error: $("error"),
     presetButtons: $("presetButtons"),
+    tuneBox: $("tuneBox"),
     presetBadge: $("presetBadge"),
     customBadge: $("customBadge"),
     presetHelp: $("presetHelp"),
@@ -115,6 +118,24 @@
     applyStatus: $("applyStatus"),
     resetSettingsBtn: $("resetSettingsBtn"),
     debugLog: $("debugLog"),
+    srStatus: $("srStatus"),
+    progressBar: $("progressBar"),
+    startGuide: $("startGuide"),
+    startGuideDismiss: $("startGuideDismiss"),
+    shortcutHint: $("shortcutHint"),
+    pinMemoryNote: $("pinMemoryNote"),
+    forgetPinBtn: $("forgetPinBtn"),
+    downloadNote: $("downloadNote"),
+    resultNudge: $("resultNudge"),
+    loopBtn: $("loopBtn"),
+    bumpStrength: $("bumpStrength"),
+    bumpCleanup: $("bumpCleanup"),
+    adjustPinBtn: $("adjustPinBtn"),
+    mobileBar: $("mobileBar"),
+    mobileBarText: $("mobileBarText"),
+    mobileBarDot: $("mobileBarDot"),
+    mobileBarAction: $("mobileBarAction"),
+    mobileBarDownload: $("mobileBarDownload"),
   };
 
   const STAGE_LABELS = {
@@ -174,6 +195,18 @@
   let batchStartedAt = 0;
   let videoSyncLock = false;
   let supportsDisplayTransition;
+  let zoomScale = 1;
+  let pinch = null;
+  let loopOn = false;
+  let loopStart = 0;
+  let loopSeekAt = 0;
+  let pinMemory = {};
+  let pinMemoryDismissed = false;
+  let pinMemoryApplied = false;
+  let pinMemoryTimer = 0;
+  let downloadStarted = false;
+  let lastAnnouncedQuarter = -1;
+  let resultEngineLabel = "";
 
   const isTouch = !!(window.matchMedia && window.matchMedia("(pointer: coarse)").matches);
   const mobileQuery = window.matchMedia ? window.matchMedia("(max-width: 900px)") : { matches: false };
@@ -181,6 +214,9 @@
   const DRAG_HINT = isTouch
     ? "Swipe the handle to compare before and after."
     : "Drag the handle to compare before and after.";
+  const ZOOM_HINT = isTouch
+    ? " Pinch the frame to zoom into the corner."
+    : " Toggle Zoom 3× to inspect the corner up close.";
 
   const clamp = (v, lo, hi) => Math.min(Math.max(v, lo), hi);
 
@@ -558,8 +594,9 @@
     const zy = (parseFloat(el.compare.style.getPropertyValue("--zy")) || 88) / 100;
     const ox = zx * w;
     const oy = zy * h;
-    panX = clamp(panX, 2 * ox - 2 * w, 2 * ox);
-    panY = clamp(panY, 2 * oy - 2 * h, 2 * oy);
+    const s = Math.max(1, zoomScale);
+    panX = clamp(panX, -(s - 1) * (w - ox), (s - 1) * ox);
+    panY = clamp(panY, -(s - 1) * (h - oy), (s - 1) * oy);
     applyPan();
   }
 
@@ -591,31 +628,57 @@
     el.peekBtn.classList.add("is-active");
   }
 
-  function setZoom(on) {
-    const next = !!on;
-    if (next === zoomed) return;
-    zoomed = next;
-    el.compare.classList.toggle("is-zoomed", zoomed);
-    if (el.zoomBtn) el.zoomBtn.setAttribute("aria-pressed", String(zoomed));
-    if (el.zoomLabel) el.zoomLabel.textContent = zoomed ? "Zoom 3×" : "Zoom 1×";
-    panDrag = null;
-    el.compare.classList.remove("is-panning");
-    stopPeek();
-    if (zoomed) {
-      panX = 0;
-      panY = 0;
-      applyPan();
-      if (el.canvasBox.classList.contains("has-after")) {
-        splitBeforeZoom = Number(el.compareRange.value) || 50;
-        const zx = parseFloat(el.compare.style.getPropertyValue("--zx")) || 88;
-        setCompare(zx);
-      }
-      el.compareHint.textContent = "Zoomed 3× — drag to pan, double-tap (or double-click) to reset.";
-    } else {
-      resetPan();
-      if (el.canvasBox.classList.contains("has-after")) setCompare(splitBeforeZoom);
-      el.compareHint.textContent = DRAG_HINT + " Toggle Zoom 3× to inspect the corner up close.";
+  function syncZoomLabel() {
+    if (el.zoomLabel) {
+      el.zoomLabel.textContent = zoomScale > 1.01 ? "Zoom " + zoomScale.toFixed(1) + "×" : "Zoom 1×";
     }
+    if (el.zoomBtn) el.zoomBtn.setAttribute("aria-pressed", String(zoomed));
+  }
+
+  function applyZoomScale(scale) {
+    zoomScale = clamp(Number(scale) || 1, 1, 5);
+    el.compare.style.setProperty("--zoom", zoomScale.toFixed(3));
+    syncZoomLabel();
+  }
+
+  function enterZoomMode(repositionSplit) {
+    if (zoomed) return;
+    zoomed = true;
+    el.compare.classList.add("is-zoomed");
+    stopPeek();
+    if (repositionSplit && el.canvasBox.classList.contains("has-after")) {
+      splitBeforeZoom = Number(el.compareRange.value) || 50;
+      const zx = parseFloat(el.compare.style.getPropertyValue("--zx")) || 88;
+      setCompare(zx);
+    }
+  }
+
+  function setZoom(on, scale) {
+    const next = !!on;
+    if (next) {
+      const wasZoomed = zoomed;
+      enterZoomMode(!wasZoomed);
+      if (!wasZoomed) {
+        panX = 0;
+        panY = 0;
+        applyPan();
+      }
+      applyZoomScale(scale == null ? 3 : scale);
+      panDrag = null;
+      el.compare.classList.remove("is-panning");
+      el.compareHint.textContent = isTouch
+        ? "Zoomed " + zoomScale.toFixed(1) + "× — drag to pan, pinch to zoom, double-tap to reset."
+        : "Zoomed " + zoomScale.toFixed(1) + "× — drag to pan, double-click to reset.";
+      return;
+    }
+    if (!zoomed && zoomScale <= 1.01) return;
+    zoomed = false;
+    el.compare.classList.remove("is-zoomed", "is-panning");
+    pinch = null;
+    applyZoomScale(1);
+    resetPan();
+    if (el.canvasBox.classList.contains("has-after")) setCompare(splitBeforeZoom);
+    el.compareHint.textContent = DRAG_HINT + ZOOM_HINT;
   }
 
   function updatePinPickUI() {
@@ -696,6 +759,106 @@
     el.pinLayer.classList.toggle("is-manual", !!info.manual);
   }
 
+  // ---------- saved pin per watermark family ----------
+
+  function loadPinMemory() {
+    try {
+      const raw = localStorage.getItem(PIN_KEY);
+      if (!raw) return;
+      const saved = JSON.parse(raw);
+      if (!saved || typeof saved !== "object") return;
+      for (const family of ["old", "new"]) {
+        const rec = saved[family];
+        if (rec && isFinite(rec.dx) && isFinite(rec.dy) && isFinite(rec.scale)) {
+          pinMemory[family] = {
+            dx: clamp(Number(rec.dx), 0, 1),
+            dy: clamp(Number(rec.dy), 0, 1),
+            scale: clamp(Number(rec.scale), 0.5, 3),
+            at: Number(rec.at) || 0,
+          };
+        }
+      }
+    } catch (err) { /* storage may be disabled */ }
+    updatePinMemoryNote();
+  }
+
+  function updatePinMemoryNote() {
+    if (!el.pinMemoryNote) return;
+    const family = uiFamily();
+    el.pinMemoryNote.hidden = !(pinMemory[family] && (family === "old" || family === "new"));
+  }
+
+  function savePinMemorySoon() {
+    clearTimeout(pinMemoryTimer);
+    pinMemoryTimer = setTimeout(savePinMemoryNow, 400);
+  }
+
+  function savePinMemoryNow() {
+    if (!el.pinPosition.checked) return;
+    const width = (previewDims && previewDims.width) || (previewImage && previewImage.width);
+    const height = (previewDims && previewDims.height) || (previewImage && previewImage.height);
+    if (!width || !height) return;
+    const mode = el.engineMode.value;
+    const family = mode === "auto" ? (detection && detection.family) : mode;
+    if (family !== "old" && family !== "new") return;
+    const base = baseMaskSize(family, width, height);
+    if (!base) return;
+    const box = pinBox(width, height, base);
+    pinMemory[family] = {
+      dx: Number((box.dx / width).toFixed(5)),
+      dy: Number((box.dy / height).toFixed(5)),
+      scale: Number((box.size / base).toFixed(4)),
+      at: Date.now(),
+    };
+    try { localStorage.setItem(PIN_KEY, JSON.stringify(pinMemory)); } catch (err) { /* ignore */ }
+    updatePinMemoryNote();
+    dbg("pin saved for " + (family === "new" ? "2026 sparkle" : "logo") +
+      ` (scale ${pinMemory[family].scale.toFixed(2)}×)`);
+  }
+
+  // Reuse the last manually placed pin for the same watermark family. The
+  // offsets are stored as fractions of the frame, so 1080p clips inherit a
+  // 720p pin (and the mask scale is stored relative to the calibrated base).
+  function applyRememberedPin(d, force) {
+    if (pinMemoryDismissed) return false;
+    if (el.pinPosition.checked && !force) return false;
+    const mode = el.engineMode.value;
+    let family = null;
+    if (mode === "old" || mode === "new") family = mode;
+    else if (mode === "auto" && d && d.chosen === "diamond") family = d.family || (d.logo && d.logo.family);
+    if (family !== "old" && family !== "new") return false;
+    const rec = pinMemory[family];
+    if (!rec) return false;
+    const width = (d && d.width) || (previewDims && previewDims.width) || (previewImage && previewImage.width);
+    const height = (d && d.height) || (previewDims && previewDims.height) || (previewImage && previewImage.height);
+    if (!width || !height) return false;
+    const base = baseMaskSize(family, width, height);
+    if (!base) return false;
+    const limits = pinSizeLimits(family, width, height);
+    const size = clamp(Math.round(base * rec.scale), limits.lo, Math.min(limits.hi, width, height));
+    const dx = clamp(Math.round(rec.dx * width), 0, Math.max(0, width - size));
+    const dy = clamp(Math.round(rec.dy * height), 0, Math.max(0, height - size));
+    el.posSize.value = String(size);
+    el.posDx.value = String(dx);
+    el.posDy.value = String(dy);
+    el.pinPosition.checked = true;
+    pinMemoryApplied = true;
+    syncPinOverlay();
+    updatePinMemoryNote();
+    el.compareHint.textContent = "Using your saved pin for this clip — uncheck “Pin position manually” to auto-detect.";
+    dbg("pin memory: applied saved " + family + " pin");
+    return true;
+  }
+
+  function forgetPinMemory() {
+    pinMemory = {};
+    clearTimeout(pinMemoryTimer);
+    try { localStorage.removeItem(PIN_KEY); } catch (err) { /* ignore */ }
+    updatePinMemoryNote();
+    if (el.applyStatus) el.applyStatus.textContent = "Saved pin forgotten.";
+    dbg("pin memory: cleared");
+  }
+
   function ensurePinEnabledFromCurrentBox() {
     if (el.pinPosition.checked) return;
     const info = currentPinOverlay();
@@ -734,6 +897,7 @@
     el.compareHint.textContent = DRAG_HINT + " White box pinned — drag it to fine-tune.";
     syncPinOverlay();
     schedulePinPreview(0);
+    savePinMemorySoon();
   }
 
   function beginPinDrag(e, mode) {
@@ -797,6 +961,7 @@
     if (!cancelled) {
       el.compareHint.textContent = DRAG_HINT + " Pin moved — drag the box to fine-tune.";
       schedulePinPreview(0);
+      savePinMemorySoon();
     }
   }
 
@@ -804,6 +969,7 @@
     if (!el.pinPosition.checked) el.pinPosition.checked = true;
     syncPinOverlay();
     schedulePinPreview(180);
+    savePinMemorySoon();
   }
 
   function schedulePinPreview(delay) {
@@ -885,6 +1051,78 @@
     el.compare.classList.remove("is-panning");
   }
 
+  // Two-finger pinch zoom on phones. Touch events are used (not pointer events)
+  // because the invisible compare <input type="range"> owns the first finger;
+  // preventing the two-finger gesture stops the native slider/page zoom.
+  function touchDistance(a, b) {
+    return Math.hypot(a.clientX - b.clientX, a.clientY - b.clientY) || 1;
+  }
+
+  function touchCenter(a, b) {
+    return { x: (a.clientX + b.clientX) / 2, y: (a.clientY + b.clientY) / 2 };
+  }
+
+  function beginPinch(e) {
+    if (e.touches.length !== 2) return;
+    if (!el.canvasBox.classList.contains("has-after") || busy || pinArmed) return;
+    const a = e.touches[0];
+    const b = e.touches[1];
+    const wasZoomed = zoomed;
+    if (!wasZoomed) splitBeforeZoom = Number(el.compareRange.value) || 50;
+    if (pinDrag) endPinDrag(null, true);
+    panDrag = null;
+    el.compare.classList.remove("is-panning");
+    pinch = {
+      dist: touchDistance(a, b),
+      center: touchCenter(a, b),
+      startScale: wasZoomed ? zoomScale : 1,
+      startPanX: wasZoomed ? panX : 0,
+      startPanY: wasZoomed ? panY : 0,
+      split: splitBeforeZoom,
+      wasZoomed,
+    };
+    enterZoomMode(false);
+    if (!wasZoomed) {
+      panX = 0;
+      panY = 0;
+      applyPan();
+      setCompare(pinch.split);
+    }
+    el.compare.classList.add("is-pinching");
+    e.preventDefault();
+  }
+
+  function movePinch(e) {
+    if (!pinch || e.touches.length < 2) return;
+    e.preventDefault();
+    const a = e.touches[0];
+    const b = e.touches[1];
+    const ratio = touchDistance(a, b) / pinch.dist;
+    applyZoomScale(pinch.startScale * ratio);
+    const c = touchCenter(a, b);
+    panX = pinch.startPanX + (c.x - pinch.center.x);
+    panY = pinch.startPanY + (c.y - pinch.center.y);
+    clampPan();
+  }
+
+  function endPinch(e) {
+    if (!pinch) return;
+    if (e && e.touches && e.touches.length >= 2) return;
+    const wasZoomed = pinch.wasZoomed;
+    pinch = null;
+    el.compare.classList.remove("is-pinching");
+    if (zoomScale < 1.15) {
+      applyZoomScale(1);
+      setZoom(false);
+      return;
+    }
+    applyZoomScale(zoomScale);
+    clampPan();
+    el.compareHint.textContent = wasZoomed
+      ? "Zoomed " + zoomScale.toFixed(1) + "× — drag to pan, pinch to zoom, double-tap to reset."
+      : "Zoomed " + zoomScale.toFixed(1) + "× — drag or pinch to pan, double-tap to reset.";
+  }
+
   function resetCompareModes() {
     pinArmed = false;
     pinDrag = null;
@@ -920,6 +1158,13 @@
 
   function setResultCompare(on) {
     const next = !!on && !!el.result && !el.result.hidden;
+    if (!next && loopOn) {
+      loopOn = false;
+      if (el.loopBtn) {
+        el.loopBtn.setAttribute("aria-pressed", "false");
+        el.loopBtn.textContent = "Loop 3s A/B";
+      }
+    }
     el.result.classList.toggle("is-comparing", next);
     if (el.resultCompareBtn) {
       el.resultCompareBtn.setAttribute("aria-pressed", String(next));
@@ -971,6 +1216,7 @@
         }
       }));
       a.addEventListener("pause", () => run(() => {
+        if (a.ended) return; // end-of-clip pause is handled by the loop/play sync
         if (!b.paused && !b.ended) b.pause();
       }));
       a.addEventListener("seeking", () => run(() => {
@@ -979,9 +1225,117 @@
         } catch (_) { /* ignore */ }
       }));
       a.addEventListener("ended", () => run(() => {
+        if (loopOn) return; // the A/B loop owns restarts
         try { b.pause(); } catch (_) { /* ignore */ }
       }));
     });
+  }
+
+  // "Still see the mark?" shortcuts: nudge the relevant control, open the tune
+  // panel, and let the user run again without hunting through settings.
+  function bumpResultSetting(which) {
+    const input = which === "strength" ? el.strength : el.cleanup;
+    if (!input) return;
+    const step = which === "strength" ? 0.05 : 0.1;
+    const lo = Number(input.min) || 0;
+    const hi = Number(input.max) || 1;
+    const next = clamp(Number(input.value) + step, lo, hi);
+    input.value = next.toFixed(2);
+    syncLabels();
+    readSettings();
+    syncPresetUI();
+    detection = null;
+    renderScorePanel(null);
+    if (el.tuneBox) el.tuneBox.open = true;
+    if (el.applyStatus) {
+      el.applyStatus.textContent = (which === "strength" ? "Removal strength" : "Cleanup strength") +
+        " raised to " + next.toFixed(2) + " — run again to apply.";
+    }
+    if (el.tuneBox) el.tuneBox.scrollIntoView({ behavior: isTouch ? "smooth" : "auto", block: "center" });
+    schedulePinPreview(200);
+    updateMobileBar();
+  }
+
+  // 3-second A/B loop: keeps the cleaned clip and the original locked to the
+  // same window so the watermark area can be inspected repeatedly.
+  function setLoop(on) {
+    const next = !!on && !!el.result && !el.result.hidden && !!el.resultVideo && !!el.resultVideo.src;
+    loopOn = next;
+    if (el.loopBtn) {
+      el.loopBtn.setAttribute("aria-pressed", String(next));
+      el.loopBtn.textContent = next ? "Stop 3s loop" : "Loop 3s A/B";
+    }
+    if (!next) return;
+    setResultCompare(true);
+    const dur = el.resultVideo.duration;
+    const now = el.resultVideo.currentTime || 0;
+    loopStart = isFinite(dur) && dur > 3.2 ? clamp(now, 0, dur - 3) : 0;
+    loopSeekAt = performance.now();
+    try {
+      el.resultVideo.currentTime = loopStart;
+      if (el.resultOriginal && el.result.classList.contains("is-comparing")) {
+        el.resultOriginal.currentTime = loopStart;
+      }
+    } catch (err) { /* metadata not ready */ }
+    el.resultVideo.muted = true;
+    const p = el.resultVideo.play();
+    if (p && typeof p.catch === "function") p.catch(() => {});
+  }
+
+  function restartLoopPlayback() {
+    const comparing = el.result && el.result.classList.contains("is-comparing");
+    try {
+      el.resultVideo.currentTime = loopStart;
+      if (comparing && el.resultOriginal) el.resultOriginal.currentTime = loopStart;
+    } catch (err) { /* ignore */ }
+    if (el.resultVideo.paused) {
+      const p = el.resultVideo.play();
+      if (p && typeof p.catch === "function") p.catch(() => {});
+    }
+    if (comparing && el.resultOriginal && el.resultOriginal.paused) {
+      const p = el.resultOriginal.play();
+      if (p && typeof p.catch === "function") p.catch(() => {});
+    }
+  }
+
+  function bindResultLoop() {
+    if (!el.resultVideo) return;
+    el.resultVideo.addEventListener("timeupdate", () => {
+      if (!loopOn || videoSyncLock) return;
+      const nowMs = performance.now();
+      if (nowMs - loopSeekAt < 300) return;
+      const dur = el.resultVideo.duration;
+      const end = isFinite(dur) && dur > 3.2 ? Math.min(dur, loopStart + 3) : (isFinite(dur) ? dur : loopStart + 3);
+      if (el.resultVideo.currentTime < end - 0.04) return;
+      loopSeekAt = nowMs;
+      restartLoopPlayback();
+    });
+    el.resultVideo.addEventListener("ended", () => {
+      if (!loopOn) return;
+      loopSeekAt = performance.now();
+      restartLoopPlayback();
+    });
+  }
+
+  function noteDownloadStarted() {
+    if (!el.downloadNote) return;
+    const name = el.download ? el.download.getAttribute("download") : "";
+    el.downloadNote.textContent = "Download started" + (name ? " · " + name : "") +
+      " — check your Downloads folder" + (isTouch ? " or share sheet." : ".");
+    el.downloadNote.hidden = false;
+    if (el.download) el.download.classList.add("is-done");
+    downloadStarted = true;
+    updateMobileBar();
+  }
+
+  function autoplayResult() {
+    if (!el.resultVideo || !el.resultVideo.src) return;
+    if (window.matchMedia && window.matchMedia("(prefers-reduced-motion: reduce)").matches) return;
+    el.resultVideo.muted = true;
+    try {
+      const p = el.resultVideo.play();
+      if (p && typeof p.catch === "function") p.catch(() => {});
+    } catch (err) { /* autoplay blocked — controls remain */ }
   }
 
   function resetResultUI() {
@@ -1004,7 +1358,28 @@
       el.resultChips.replaceChildren();
       el.resultChips.hidden = true;
     }
-    if (el.download) el.download.textContent = "Download clean MP4";
+    if (el.download) {
+      el.download.textContent = "Download clean MP4";
+      el.download.classList.remove("is-done");
+    }
+    loopOn = false;
+    loopStart = 0;
+    loopSeekAt = 0;
+    if (el.loopBtn) {
+      el.loopBtn.setAttribute("aria-pressed", "false");
+      el.loopBtn.textContent = "Loop 3s A/B";
+    }
+    if (el.downloadNote) {
+      el.downloadNote.hidden = true;
+      el.downloadNote.textContent = "";
+    }
+    downloadStarted = false;
+    if (el.resultNudge) el.resultNudge.hidden = true;
+    resultEngineLabel = "";
+    if (el.mobileBarDownload) {
+      el.mobileBarDownload.hidden = true;
+      el.mobileBarDownload.removeAttribute("href");
+    }
   }
 
   function scrollResultIntoView() {
@@ -1025,6 +1400,7 @@
     previewDims = null;
     detection = null;
     clipMeta = null;
+    pinMemoryApplied = false;
     renderScorePanel(null);
     setZoom(false);
     resetCompareModes();
@@ -1063,6 +1439,115 @@
       URL.revokeObjectURL(resultUrl);
       resultUrl = null;
     }
+    lastAnnouncedQuarter = -1;
+    if (el.progressBar) el.progressBar.setAttribute("aria-valuenow", "0");
+    if (el.mobileBar) el.mobileBar.hidden = true;
+  }
+
+  // ---------- phone quick-action bar ----------
+
+  function mobileStageShort(stage) {
+    return ({ detect: "Detecting", demux: "Reading", analyze: "Locating", process: "Erasing", mux: "Packaging", done: "Done" })[stage] || "Working";
+  }
+
+  function updateMobileBar() {
+    if (!el.mobileBar) return;
+    if (!canProcess) { el.mobileBar.hidden = true; return; }
+    let mode = "";
+    let text = "";
+    let tone = "";
+    let actionText = "";
+    let actionDisabled = false;
+    let showDownload = false;
+
+    if (!el.batchCard.hidden && batchItems.length) {
+      mode = "batch";
+      actionText = "Open queue";
+      const total = batchItems.length;
+      const done = batchItems.filter((i) => i.status === "done").length;
+      const failed = batchItems.filter((i) => i.status === "error").length;
+      const working = batchItems.find((i) => i.status === "working");
+      const pct = Math.round(((done + failed) / Math.max(1, total)) * 100);
+      if (batchRunning && working) {
+        tone = "busy";
+        text = `Batch ${batchItems.indexOf(working) + 1}/${total} · ${pct}%`;
+      } else if (batchRunning) {
+        tone = "busy";
+        text = `Batch · ${pct}%`;
+      } else if (batchItems.some((i) => i.status === "queued")) {
+        tone = "warn";
+        text = `Paused · ${done}/${total} cleaned`;
+      } else {
+        tone = failed ? "warn" : "ok";
+        text = `Batch done · ${done} cleaned${failed ? " · " + failed + " failed" : ""}`;
+      }
+    } else if (!el.fileCard.hidden) {
+      mode = "single";
+      if (busy || runState) {
+        tone = "busy";
+        const rs = runState;
+        const activeStage = rs && rs.stage;
+        text = activeStage === "process"
+          ? mobileStageShort(activeStage) + " · " + (el.percent ? el.percent.textContent : "")
+          : (activeStage ? mobileStageShort(activeStage) + "…" : "Working…");
+        actionText = "Working…";
+        actionDisabled = true;
+      } else if (!el.result.hidden) {
+        tone = "ok";
+        text = downloadStarted ? "Download started" : "Clean MP4 ready";
+        showDownload = !!(el.mobileBarDownload && el.mobileBarDownload.href);
+      } else {
+        const badge = el.detectBadge && !el.detectBadge.hidden ? el.detectBadge.textContent : "";
+        tone = badge === "No mark detected" ? "warn" : (badge ? "ok" : "idle");
+        text = badge || "Ready to clean";
+        actionText = "Remove watermark";
+      }
+    }
+
+    if (!mode) {
+      el.mobileBar.hidden = true;
+      return;
+    }
+
+    el.mobileBar.hidden = false;
+    el.mobileBar.dataset.mode = mode;
+    if (el.mobileBarText && el.mobileBarText.textContent !== text) el.mobileBarText.textContent = text;
+    if (el.mobileBarDot) {
+      el.mobileBarDot.className = "mobile-bar-dot" +
+        (tone === "warn" ? " is-warn" : tone === "busy" ? " is-busy" : tone === "idle" ? " is-idle" : "");
+    }
+    if (el.mobileBarDownload) {
+      el.mobileBarDownload.hidden = !showDownload;
+    }
+    if (el.mobileBarAction) {
+      el.mobileBarAction.hidden = showDownload;
+      el.mobileBarAction.disabled = actionDisabled;
+      el.mobileBarAction.textContent = actionText || "Open";
+    }
+  }
+
+  function onMobileBarAction() {
+    if (!el.mobileBar) return;
+    if (el.mobileBar.dataset.mode === "batch") {
+      el.batchCard.scrollIntoView({ behavior: isTouch ? "smooth" : "auto", block: "start" });
+      return;
+    }
+    if (!busy) void run();
+  }
+
+  // ---------- first-run guide ----------
+
+  function initStartGuide() {
+    if (!el.startGuide) return;
+    let seen = false;
+    try { seen = localStorage.getItem(ONBOARD_KEY) === "1"; } catch (err) { /* ignore */ }
+    el.startGuide.hidden = seen;
+  }
+
+  function dismissStartGuide() {
+    if (!el.startGuide || el.startGuide.hidden) return;
+    el.startGuide.hidden = true;
+    try { localStorage.setItem(ONBOARD_KEY, "1"); } catch (err) { /* ignore */ }
   }
 
   // ---------- support detection ----------
@@ -1139,6 +1624,7 @@
       el.supportList.appendChild(li);
     }
     el.supportCard.hidden = false;
+    if (el.startGuide) el.startGuide.hidden = true;
   }
 
   function blockProcessing() {
@@ -1147,6 +1633,7 @@
     el.dropzone.setAttribute("aria-disabled", "true");
     el.dropzone.tabIndex = -1;
     el.pasteBtn.disabled = true;
+    if (el.mobileBar) el.mobileBar.hidden = true;
   }
 
   async function checkSupport() {
@@ -1214,6 +1701,8 @@
     el.batchNote.textContent = "Phones: process one or two clips at a time, download each result, " +
       "then tap Clear queue to free memory. Keep this tab open and the screen on.";
     el.mobileNote.hidden = false;
+    if (el.shortcutHint) el.shortcutHint.hidden = true;
+    if (el.compareHint && el.canvasBox.hidden) el.compareHint.textContent = DRAG_HINT + ZOOM_HINT;
   }
 
   // ---------- settings & persistence ----------
@@ -1385,6 +1874,11 @@
     el.posSize.value = "48";
     el.forceRun.checked = false;
     try { localStorage.removeItem(STORAGE_KEY); } catch (err) { /* ignore */ }
+    pinMemory = {};
+    pinMemoryDismissed = false;
+    pinMemoryApplied = false;
+    try { localStorage.removeItem(PIN_KEY); } catch (err) { /* ignore */ }
+    updatePinMemoryNote();
     savedSnapshot = settingSnapshot();
     syncLabels();
     syncPresetUI();
@@ -1522,6 +2016,9 @@
     previewImage = null;
     previewDims = null;
     clipMeta = null;
+    if (pinMemoryApplied) el.pinPosition.checked = false;
+    pinMemoryDismissed = false;
+    pinMemoryApplied = false;
     renderScorePanel(null);
     setZoom(false);
     resetCompareModes();
@@ -1552,6 +2049,7 @@
     setDetectBadge(null);
     el.fileCard.hidden = false;
     el.fileWarning.hidden = true;
+    updateMobileBar();
     if (isTouch) {
       const mb = file.size / 1048576;
       if (mb >= 180) {
@@ -1771,12 +2269,15 @@
       else text = "Nothing found — " + text;
 
       setDetectStatus(d.chosen ? "ok" : "warn", text);
+      updateMobileBar();
 
       if (d.logo && !el.pinPosition.checked) {
         el.posSize.value = d.logo.side;
         el.posDx.value = d.width - (d.logo.x + d.logo.side);
         el.posDy.value = d.height - (d.logo.y + d.logo.side);
       }
+      applyRememberedPin(d);
+      updatePinMemoryNote();
       if (!quiet && previewImage) {
         const box = d.chosen === "diamond" && d.logo
           ? { x: d.logo.x, y: d.logo.y, w: d.logo.side, h: d.logo.side }
@@ -1839,7 +2340,9 @@
     endWorking();
     el.canvasBox.hidden = false;
     setCompare(splitPct != null ? splitPct : 50);
-    el.compareHint.textContent = DRAG_HINT + " Toggle Zoom 3× to inspect the corner up close.";
+    el.compareHint.textContent = pinMemoryApplied
+      ? "Saved pin applied — drag the white box to fine-tune, or uncheck “Pin position manually” to auto-detect."
+      : DRAG_HINT + ZOOM_HINT;
     dbg(`preview clean: pos=(${candidate.x},${candidate.y}) box=${candidate.alphaMap.width}px ` +
       `strength=${candidate.baseStrength.toFixed(2)} opacity=${candidate.opacity} ` +
       `cleanup=${candidate.edgeCleanup ? candidate.edgeCleanup.strength : "off"}`);
@@ -1855,6 +2358,7 @@
       if (token !== previewToken) return;
       previewImage = frame.imageData;
       setDims(frame.width, frame.height);
+      applyRememberedPin(null);
       paintBefore(previewImage, null);
 
       el.canvasBox.classList.add("preview-working");
@@ -1993,6 +2497,22 @@
     el.progressMeta.hidden = false;
   }
 
+  // Screen readers hear a milestone, not every 1% update.
+  function announceProgress(pct, stage) {
+    if (!el.srStatus) return;
+    if (stage === "done") {
+      lastAnnouncedQuarter = -1;
+      el.srStatus.textContent = "Cleaned video ready.";
+      return;
+    }
+    if (stage !== "process") return;
+    const q = Math.min(75, Math.floor(pct / 25) * 25);
+    if (q > 0 && q !== lastAnnouncedQuarter) {
+      lastAnnouncedQuarter = q;
+      el.srStatus.textContent = "Watermark removal " + q + " percent complete.";
+    }
+  }
+
   function setProgress(stage, ratio) {
     const now = Date.now();
     lastProgressAt = now;
@@ -2001,6 +2521,8 @@
     const pct = Math.round((ratio || 0) * 100);
     el.percent.textContent = pct + "%";
     el.barFill.style.width = pct + "%";
+    if (el.progressBar) el.progressBar.setAttribute("aria-valuenow", String(pct));
+    announceProgress(pct, stage);
     if (el.topProgress) {
       el.topProgress.style.width = pct + "%";
       el.topProgress.classList.toggle("active", !!stage && stage !== "done" && !(runState && runState.cancelRequested));
@@ -2038,6 +2560,7 @@
       }
       updateProgressMeta();
     }
+    updateMobileBar();
   }
 
   function selectEngine(d) {
@@ -2083,6 +2606,7 @@
     const runQuality = qualityLabelNow();
     lastProgressAt = Date.now();
     stallNoticeAt = 0;
+    lastAnnouncedQuarter = -1;
     clearError();
     el.result.hidden = true;
     if (el.resultCompareBtn) el.resultCompareBtn.hidden = true;
@@ -2191,6 +2715,7 @@
       const elapsedSec = (performance.now() - startedAt) / 1000;
       const engineLabel = useVeo ? "Veo wordmark" : (runFamily === "new" ? "2026 sparkle" : "Logo sparkle");
       resetResultUI();
+      resultEngineLabel = engineLabel;
       if (resultUrl) URL.revokeObjectURL(resultUrl);
       resultUrl = URL.createObjectURL(blob);
       el.download.href = resultUrl;
@@ -2209,6 +2734,16 @@
       if (el.resultVideo) {
         el.resultVideo.src = resultUrl;
         el.resultVideo.hidden = false;
+      }
+      if (el.resultNudge) {
+        el.resultNudge.hidden = false;
+        if (el.adjustPinBtn) el.adjustPinBtn.hidden = useVeo;
+      }
+      if (el.mobileBarDownload) {
+        el.mobileBarDownload.href = resultUrl;
+        el.mobileBarDownload.download = el.download.download;
+        el.mobileBarDownload.textContent = "Download · " + formatBytes(blob.size);
+        el.mobileBarDownload.hidden = false;
       }
       el.shareBtn.hidden = true;
       resultShareFile = null;
@@ -2230,6 +2765,9 @@
         updateProgressMeta();
       }
       el.result.hidden = false;
+      dismissStartGuide();
+      autoplayResult();
+      updateMobileBar();
       scrollResultIntoView();
     } catch (err) {
       if (isAbortError(err)) {
@@ -2260,6 +2798,7 @@
       el.runBtn.disabled = false;
       el.previewBtn.disabled = false;
       el.detectBtn.disabled = false;
+      updateMobileBar();
     }
   }
 
@@ -2826,6 +3365,7 @@
       if (el.batchSaveDir) el.batchSaveDir.hidden = true;
       if (el.batchStop) el.batchStop.hidden = true;
       el.batchClear.disabled = false;
+      updateMobileBar();
       return;
     }
     const total = batchItems.length;
@@ -2879,6 +3419,7 @@
       if (batchStartedAt) statusText += ` · Elapsed ${formatClock((Date.now() - batchStartedAt) / 1000)}`;
     }
     if (el.batchStatus.textContent !== statusText) el.batchStatus.textContent = statusText;
+    updateMobileBar();
   }
 
   async function processBatchItem(item) {
@@ -2927,6 +3468,7 @@
       });
       item.detection = d;
       detection = d; // applyEngineSettings() uses the cached detection for drifted marks
+      applyRememberedPin(d, pinMemoryApplied);
 
       const { useVeo, useSparkle } = selectEngine(d);
       if (!useVeo && !useSparkle) throw new Error("no watermark detected — nothing was re-encoded");
@@ -3163,6 +3705,69 @@
     }
   }
 
+  function isEditableTarget(target) {
+    if (!target || !target.tagName) return false;
+    const tag = target.tagName;
+    return tag === "INPUT" || tag === "SELECT" || tag === "TEXTAREA" || target.isContentEditable;
+  }
+
+  function nudgePin(dx, dy, step) {
+    const width = (previewDims && previewDims.width) || (previewImage && previewImage.width);
+    const height = (previewDims && previewDims.height) || (previewImage && previewImage.height);
+    if (!width || !height) return;
+    if (!el.pinPosition.checked) ensurePinEnabledFromCurrentBox();
+    const right = clamp((Number(el.posDx.value) || 0) - dx * step, 0, width);
+    const bottom = clamp((Number(el.posDy.value) || 0) - dy * step, 0, height);
+    el.posDx.value = String(Math.round(right));
+    el.posDy.value = String(Math.round(bottom));
+    el.pinPosition.checked = true;
+    syncPinOverlay();
+    schedulePinPreview(150);
+    savePinMemorySoon();
+    el.compareHint.textContent = "Pin nudged — arrow keys move it, Shift + arrow moves 10 px.";
+  }
+
+  function onGlobalKeydown(e) {
+    if (e.defaultPrevented) return;
+    if (e.key === "Escape") {
+      const openTips = document.querySelectorAll(".tip-btn.is-open");
+      if (openTips.length) {
+        openTips.forEach((b) => b.classList.remove("is-open"));
+        return;
+      }
+      if (zoomed) { setZoom(false); return; }
+      if (el.result && !el.result.hidden && el.result.classList.contains("is-comparing")) {
+        setResultCompare(false);
+      }
+      return;
+    }
+    if (e.metaKey || e.ctrlKey || e.altKey) return;
+    if (isEditableTarget(e.target)) return;
+    const onControl = e.target && e.target.closest &&
+      e.target.closest("button, a, summary, video, [role='button']");
+    if (e.key === " " || e.code === "Space") {
+      if (onControl || el.fileCard.hidden || busy || batchRunning) return;
+      e.preventDefault();
+      void run();
+      return;
+    }
+    if ((e.key === "z" || e.key === "Z") && !e.shiftKey) {
+      if (el.canvasBox.hidden || busy) return;
+      e.preventDefault();
+      setZoom(!zoomed);
+      return;
+    }
+    if (e.key.startsWith("Arrow") && !el.canvasBox.hidden && !busy) {
+      if (!el.canvasBox.classList.contains("has-after")) return;
+      e.preventDefault();
+      const step = e.shiftKey ? 10 : 1;
+      if (e.key === "ArrowLeft") nudgePin(-1, 0, step);
+      else if (e.key === "ArrowRight") nudgePin(1, 0, step);
+      else if (e.key === "ArrowUp") nudgePin(0, -1, step);
+      else if (e.key === "ArrowDown") nudgePin(0, 1, step);
+    }
+  }
+
   function bindEvents() {
     document.addEventListener("paste", onPaste);
     el.pasteBtn.addEventListener("click", pasteFromClipboard);
@@ -3263,7 +3868,31 @@
         setResultCompare(!el.result.classList.contains("is-comparing"));
       });
     }
+    if (el.loopBtn) {
+      el.loopBtn.addEventListener("click", () => setLoop(!loopOn));
+    }
+    if (el.download) el.download.addEventListener("click", noteDownloadStarted);
+    if (el.mobileBarDownload) el.mobileBarDownload.addEventListener("click", noteDownloadStarted);
+    if (el.mobileBarAction) el.mobileBarAction.addEventListener("click", onMobileBarAction);
+    if (el.forgetPinBtn) el.forgetPinBtn.addEventListener("click", forgetPinMemory);
+    if (el.startGuideDismiss) el.startGuideDismiss.addEventListener("click", dismissStartGuide);
+    if (el.bumpStrength) {
+      el.bumpStrength.addEventListener("click", () => bumpResultSetting("strength"));
+    }
+    if (el.bumpCleanup) {
+      el.bumpCleanup.addEventListener("click", () => bumpResultSetting("cleanup"));
+    }
+    if (el.adjustPinBtn) {
+      el.adjustPinBtn.addEventListener("click", () => {
+        el.canvasBox.scrollIntoView({ behavior: isTouch ? "smooth" : "auto", block: "center" });
+        if (el.canvasBox.classList.contains("has-after")) setPinArmed(true);
+      });
+    }
     el.compareRange.addEventListener("input", () => setCompare(el.compareRange.value, true));
+    el.compare.addEventListener("touchstart", beginPinch, { passive: false });
+    el.compare.addEventListener("touchmove", movePinch, { passive: false });
+    el.compare.addEventListener("touchend", endPinch);
+    el.compare.addEventListener("touchcancel", endPinch);
 
     if (el.zoomBtn) {
       el.zoomBtn.addEventListener("click", () => setZoom(!zoomed));
@@ -3354,8 +3983,11 @@
       if (input) input.addEventListener("input", onPinFieldEdit);
     });
     el.pinPosition.addEventListener("change", () => {
+      if (!el.pinPosition.checked) pinMemoryDismissed = true;
+      else savePinMemorySoon();
       syncPinOverlay();
       schedulePinPreview(120);
+      updatePinMemoryNote();
     });
 
     // "?" help tooltips: hover/focus on desktop, tap to open on touch.
@@ -3366,11 +3998,7 @@
       });
       if (tip) tip.classList.toggle("is-open");
     });
-    document.addEventListener("keydown", (e) => {
-      if (e.key === "Escape") {
-        document.querySelectorAll(".tip-btn.is-open").forEach((b) => b.classList.remove("is-open"));
-      }
-    });
+    document.addEventListener("keydown", onGlobalKeydown);
   }
 
   function watchForStall() {
@@ -3398,6 +4026,7 @@
       if (active) updateBatchItemMeta(active);
       updateBatchSummary();
     }
+    updateMobileBar();
   }
 
   function syncHowDetails() {
@@ -3408,6 +4037,7 @@
   (async function init() {
     captureConsole();
     loadStoredSettings();
+    loadPinMemory();
     syncLabels();
     readSettings();
     savedSnapshot = settingSnapshot();
@@ -3415,11 +4045,14 @@
     setCompare(50, false);
     setViewMode("split");
     syncHowDetails();
+    initStartGuide();
+    if (!isTouch && el.shortcutHint) el.shortcutHint.hidden = false;
     if (mobileQuery.addEventListener) mobileQuery.addEventListener("change", syncHowDetails);
     else if (mobileQuery.addListener) mobileQuery.addListener(syncHowDetails);
     adaptForTouch();
     bindEvents();
     bindResultVideoSync();
+    bindResultLoop();
     setInterval(watchForStall, 10000);
     setInterval(tickLive, 500);
     // Relay the engine tuning right away instead of waiting for the capability
