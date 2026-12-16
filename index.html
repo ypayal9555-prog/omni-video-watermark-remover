@@ -15,7 +15,7 @@
   <meta name="twitter:title" content="Omni Purify — video watermark studio" />
   <meta name="twitter:description" content="Remove the visible Gemini / Omni sparkle and Veo wordmark from 720p / 1080p MP4s. 100% local, no uploads." />
   <link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24'%3E%3Crect width='24' height='24' rx='6' fill='%230b0d10'/%3E%3Cpath fill='%2314f1c9' d='M12 3.2c.52 4.1 3.7 7.28 7.8 7.8-4.1.52-7.28 3.7-7.8 7.8-.52-4.1-3.7-7.28-7.8-7.8 4.1-.52 7.28-3.7 7.8-7.8Z'/%3E%3C/svg%3E" />
-  <link rel="stylesheet" href="styles.css?v=studio4" />
+  <link rel="stylesheet" href="styles.css?v=studio12" />
 </head>
 <body>
   <a href="#main-content" class="skip-link visually-hidden">Skip to workspace</a>
@@ -58,44 +58,52 @@
           <strong>Veo wordmark</strong> right inside your browser &mdash; zero server uploads, zero credits.
         </p>
 
-        <dl class="specs">
-          <div class="spec-item">
-            <dt>Formats</dt>
-            <dd>720p &amp; 1080p MP4 (16:9 / 9:16)</dd>
-          </div>
-          <div class="spec-item">
-            <dt>Pipeline</dt>
-            <dd>WebCodecs H.264 + AAC passthrough</dd>
-          </div>
-          <div class="spec-item">
-            <dt>Engines</dt>
-            <dd>Logo, 2026 Sparkle &amp; Veo Wordmark</dd>
-          </div>
-        </dl>
+        <details class="how-details" id="howDetails" open>
+          <summary>
+            <span>How it works &amp; supported formats</span>
+            <svg class="chev" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m6 9 6 6 6-6"/></svg>
+          </summary>
+          <div class="how-body">
+            <dl class="specs">
+              <div class="spec-item">
+                <dt>Formats</dt>
+                <dd>720p &amp; 1080p MP4 (16:9 / 9:16)</dd>
+              </div>
+              <div class="spec-item">
+                <dt>Pipeline</dt>
+                <dd>WebCodecs H.264 + AAC passthrough</dd>
+              </div>
+              <div class="spec-item">
+                <dt>Engines</dt>
+                <dd>Logo, 2026 Sparkle &amp; Veo Wordmark</dd>
+              </div>
+            </dl>
 
-        <ol class="pipeline" role="list" aria-label="Processing pipeline">
-          <li>
-            <span class="pipe-num" aria-hidden="true">01</span>
-            <div>
-              <strong>Detect &amp; Score</strong>
-              <span>Locates sparkle family or Veo stamp</span>
-            </div>
-          </li>
-          <li>
-            <span class="pipe-num" aria-hidden="true">02</span>
-            <div>
-              <strong>Reverse &alpha;-Blend</strong>
-              <span>Restores pixels &amp; smooths edges</span>
-            </div>
-          </li>
-          <li>
-            <span class="pipe-num" aria-hidden="true">03</span>
-            <div>
-              <strong>Local Mux</strong>
-              <span>Exports clean MP4 with original audio</span>
-            </div>
-          </li>
-        </ol>
+            <ol class="pipeline" role="list" aria-label="Processing pipeline">
+              <li>
+                <span class="pipe-num" aria-hidden="true">01</span>
+                <div>
+                  <strong>Detect &amp; Score</strong>
+                  <span>Locates sparkle family or Veo stamp</span>
+                </div>
+              </li>
+              <li>
+                <span class="pipe-num" aria-hidden="true">02</span>
+                <div>
+                  <strong>Reverse &alpha;-Blend</strong>
+                  <span>Restores pixels &amp; smooths edges</span>
+                </div>
+              </li>
+              <li>
+                <span class="pipe-num" aria-hidden="true">03</span>
+                <div>
+                  <strong>Local Mux</strong>
+                  <span>Exports clean MP4 with original audio</span>
+                </div>
+              </li>
+            </ol>
+          </div>
+        </details>
       </div>
 
       <div class="intake-panel">
@@ -150,12 +158,15 @@
           <p class="batch-eyebrow">Sequential Queue</p>
           <h2>Batch processing</h2>
           <p class="muted small" id="batchStatus" role="status" aria-live="polite">Preparing…</p>
+          <p class="batch-counts" id="batchCounts" hidden></p>
         </div>
         <div class="batch-actions">
+          <button id="batchRetryFailed" class="btn sm" type="button" hidden>Retry failed</button>
           <button id="batchStop" class="btn sm" type="button" hidden>Stop queue</button>
           <button id="batchSaveDir" class="btn sm" type="button" hidden>Save to folder</button>
           <button id="batchDownloadAll" class="btn primary" type="button" disabled>Download all</button>
           <button id="batchClear" class="btn ghost sm" type="button">Clear queue</button>
+          <span class="batch-dl-note" id="batchDlNote">Separate MP4 downloads — no ZIP</span>
         </div>
       </header>
       <div class="batch-progress"><div id="batchOverall"></div></div>
@@ -202,30 +213,53 @@
                   </span>
                 </div>
                 <input id="compareRange" class="compare-range" type="range" min="0" max="100" step="0.1" value="50" aria-label="Compare before and after" />
+                <div class="pin-layer" id="pinLayer" hidden>
+                  <div class="pin-box" id="pinBox" hidden></div>
+                </div>
               </div>
             </div>
 
             <div class="compare-bar">
-              <button id="zoomBtn" class="btn sm" type="button" aria-pressed="false" title="Zoom into the detected watermark corner">
-                <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="11" cy="11" r="6"/><path d="m16 16 4 4M11 8v6M8 11h6"/></svg>
-                <span id="zoomLabel">Zoom 1&times;</span>
-              </button>
-              <label class="frame-scrub" for="frameTime">
-                <span class="scrub-label">Frame <strong id="frameTimeVal">5%</strong></span>
-                <input id="frameTime" type="range" min="5" max="95" step="5" value="5" />
-              </label>
-              <span class="split-pill" id="splitVal" aria-hidden="true">Split 50%</span>
+              <div class="compare-row">
+                <button id="zoomBtn" class="btn sm" type="button" aria-pressed="false" title="Zoom 3× into the watermark corner. Drag to pan, double-click to reset.">
+                  <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="11" cy="11" r="6"/><path d="m16 16 4 4M11 8v6M8 11h6"/></svg>
+                  <span id="zoomLabel">Zoom 1&times;</span>
+                </button>
+                <div class="view-modes" id="viewModes" role="group" aria-label="Compare view">
+                  <button type="button" class="mode-btn" data-view="before" aria-pressed="false">Before</button>
+                  <button type="button" class="mode-btn" data-view="split" aria-pressed="true">Split</button>
+                  <button type="button" class="mode-btn" data-view="after" aria-pressed="false">After</button>
+                </div>
+                <button id="peekBtn" class="btn sm peek-btn" type="button" title="Press and hold to peek at the original" aria-label="Press and hold to peek at the original">
+                  <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M2.5 12S6 5.5 12 5.5 21.5 12 21.5 12 18 18.5 12 18.5 2.5 12 2.5 12Z"/><circle cx="12" cy="12" r="3"/></svg>
+                  <span class="peek-label">Hold original</span>
+                </button>
+                <button id="pinPickBtn" class="btn sm pin-pick-btn" type="button" aria-pressed="false" title="Click the mark on the preview to pin its position">
+                  <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="12" cy="12" r="4"/><path d="M12 2v4M12 18v4M2 12h4M18 12h4"/></svg>
+                  <span id="pinPickLabel">Pin mark</span>
+                </button>
+              </div>
+              <div class="compare-row compare-row-frame">
+                <label class="frame-scrub" for="frameTime">
+                  <span class="scrub-label"><span class="scrub-caption">Scrub</span> <strong id="frameTimeVal">5%</strong></span>
+                  <input id="frameTime" type="range" min="5" max="95" step="5" value="5" aria-label="Preview frame position" />
+                </label>
+              </div>
             </div>
 
-            <p class="compare-hint" id="compareHint">Teal box marks the watermark being reversed.</p>
+            <p class="compare-hint" id="compareHint">Drag the white box to move it, or press “Pin mark” and click the watermark.</p>
           </div>
 
           <div id="progressBox" hidden>
             <div class="progress-head">
               <span id="stage">Preparing&hellip;</span>
-              <span id="percent" class="muted">0%</span>
+              <span class="progress-head-right">
+                <span id="percent" class="muted">0%</span>
+                <button id="cancelRunBtn" class="btn sm ghost cancel-btn" type="button">Cancel</button>
+              </span>
             </div>
             <div class="bar"><div id="barFill"></div></div>
+            <p class="progress-meta" id="progressMeta" hidden></p>
             <p class="muted small" id="engineLog"></p>
           </div>
 
@@ -240,9 +274,20 @@
               </div>
               <span class="result-chip">MP4 &middot; H.264</span>
             </div>
-            <video id="resultVideo" class="result-video" controls playsinline preload="metadata" hidden></video>
+            <div class="result-chips" id="resultChips" hidden></div>
+            <div class="result-media" id="resultMedia">
+              <div class="result-clip" id="resultOriginalWrap" hidden>
+                <span class="result-tag">Original</span>
+                <video id="resultOriginal" class="result-video" controls playsinline preload="metadata" muted></video>
+              </div>
+              <div class="result-clip">
+                <span class="result-tag result-tag-clean">Cleaned</span>
+                <video id="resultVideo" class="result-video" controls playsinline preload="metadata" hidden></video>
+              </div>
+            </div>
             <div class="result-actions">
               <a id="download" class="btn primary" download>Download clean MP4</a>
+              <button id="resultCompareBtn" class="btn" type="button" aria-pressed="false">Compare with original</button>
               <button id="shareBtn" class="btn" type="button" hidden>Save / share&hellip;</button>
               <button id="againBtn" class="btn ghost" type="button">Clean another</button>
             </div>
@@ -269,12 +314,53 @@
             <span id="detectStatusText"></span>
           </p>
 
+          <section class="score-panel" id="scorePanel" hidden aria-label="Detection scores">
+            <div class="score-head">
+              <span class="score-title">Detection score</span>
+              <span class="score-pick" id="scorePick" hidden></span>
+            </div>
+            <div class="score-rows">
+              <div class="score-row" data-engine="old">
+                <span class="score-name">Logo</span>
+                <div class="score-track"><div class="score-fill" id="scoreFillOld"></div></div>
+                <span class="score-val" id="scoreValOld">&mdash;</span>
+              </div>
+              <div class="score-row" data-engine="new">
+                <span class="score-name">2026</span>
+                <div class="score-track"><div class="score-fill" id="scoreFillNew"></div></div>
+                <span class="score-val" id="scoreValNew">&mdash;</span>
+              </div>
+              <div class="score-row" data-engine="veo">
+                <span class="score-name">Veo</span>
+                <div class="score-track"><div class="score-fill" id="scoreFillVeo"></div></div>
+                <span class="score-val" id="scoreValVeo">&mdash;</span>
+              </div>
+            </div>
+            <p class="score-confidence" id="scoreConfidence"></p>
+          </section>
+
           <details class="tune" id="tuneBox">
             <summary>
-              <span>Engines &amp; fine-tuning</span>
-              <svg class="chev" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m6 9 6 6 6-6"/></svg>
+              <span>Engines &amp; quality</span>
+              <span class="summary-right">
+                <span class="tune-badge" id="presetBadge">Balanced</span>
+                <svg class="chev" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m6 9 6 6 6-6"/></svg>
+              </span>
             </summary>
             <div class="tune-body">
+              <div class="preset-block">
+                <div class="preset-head">
+                  <span class="preset-title">Quality preset</span>
+                  <span class="chip custom-chip" id="customBadge" hidden>Custom</span>
+                </div>
+                <div class="preset-buttons" id="presetButtons" role="group" aria-label="Quality preset">
+                  <button type="button" class="preset-btn" data-preset="fast" aria-pressed="false" title="Smaller file and quicker encode (0.8× bitrate, lighter edge blend)">Fast</button>
+                  <button type="button" class="preset-btn" data-preset="balanced" aria-pressed="true" title="Erasio's default balance (1.0× bitrate, 0.60 edge blend)">Balanced</button>
+                  <button type="button" class="preset-btn" data-preset="max" aria-pressed="false" title="Highest detail output (1.35× bitrate, stronger edge blend)">Max Quality</button>
+                </div>
+                <p class="muted small preset-help" id="presetHelp">Balanced matches Erasio's default encode.</p>
+              </div>
+
               <p class="muted small">
                 Auto scores both sparkle generations and the Veo wordmark on real frames and selects the matching engine.
               </p>
@@ -291,17 +377,12 @@
                 </div>
 
                 <div class="field">
-                  <label for="bitrateMult">Output quality</label>
+                  <label for="bitrateMult">Output bitrate</label>
                   <select id="bitrateMult">
                     <option value="0.8">Compact (0.8&times;)</option>
                     <option value="1" selected>Balanced (1.0&times;)</option>
                     <option value="1.35">High detail (1.35&times;)</option>
                   </select>
-                </div>
-
-                <div class="field">
-                  <label for="strength">Removal strength <span class="val" id="strengthVal">1.00&times;</span></label>
-                  <input type="range" id="strength" min="0.5" max="1.5" step="0.01" value="1" />
                 </div>
 
                 <div class="field">
@@ -313,8 +394,23 @@
                   </select>
                 </div>
 
-                <div class="field field-span">
-                  <label for="cleanup">Cleanup strength <span class="val" id="cleanupVal">0.60</span></label>
+                <div class="field">
+                  <label for="strength">
+                    <span class="label-with-tip">Removal strength
+                      <button type="button" class="tip-btn" aria-label="About removal strength" data-tip="Scales how strongly the reverse alpha blend is subtracted. 1.00× matches Erasio's calibration; lower it if edges look over-corrected, raise it slightly if a ghost remains.">?</button>
+                    </span>
+                    <span class="val" id="strengthVal">1.00&times;</span>
+                  </label>
+                  <input type="range" id="strength" min="0.5" max="1.5" step="0.01" value="1" />
+                </div>
+
+                <div class="field">
+                  <label for="cleanup">
+                    <span class="label-with-tip">Cleanup strength
+                      <button type="button" class="tip-btn" aria-label="About cleanup strength" data-tip="Blends leftover edge pixels with their neighbours after the blend is reversed. Auto runs it only for full-opacity grayscale marks. Higher = smoother edge, lower = sharper.">?</button>
+                    </span>
+                    <span class="val" id="cleanupVal">0.60</span>
+                  </label>
                   <input type="range" id="cleanup" min="0" max="1" step="0.05" value="0.6" />
                 </div>
               </div>
@@ -338,7 +434,7 @@
                 </div>
               </div>
               <p class="muted small">
-                Auto-detection fills these automatically. Adjust only if the box misses the mark.
+                Auto-detection fills these, or press &ldquo;Pin mark&rdquo; on the preview and click the watermark to set position and size. You can also drag the white box, or fine-tune the numbers here.
               </p>
 
               <div class="grid single-col">
@@ -349,8 +445,9 @@
               </div>
 
               <div class="apply-row">
-                <button id="applyBtn" class="btn sm" type="button">Apply &amp; save</button>
+                <button id="applyBtn" class="btn sm primary" type="button">Save settings</button>
                 <button id="resetSettingsBtn" class="btn ghost sm" type="button">Reset defaults</button>
+                <span id="unsavedPill" class="unsaved-pill" hidden>Unsaved changes</span>
                 <span id="applyStatus" class="muted small" role="status" aria-live="polite"></span>
               </div>
             </div>
@@ -398,6 +495,6 @@
   <script src="vendor/veoTextEngine.js"></script>
   <script src="vendor/sparkleEngine.js"></script>
   <script src="js/detect.js"></script>
-  <script src="js/app.js?v=studio4"></script>
+  <script src="js/app.js?v=studio12"></script>
 </body>
 </html>

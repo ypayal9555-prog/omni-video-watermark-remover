@@ -5,6 +5,7 @@
   const $ = (id) => document.getElementById(id);
 
   const el = {
+    howDetails: $("howDetails"),
     dropzone: $("dropzone"),
     file: $("file"),
     fileCard: $("fileCard"),
@@ -17,12 +18,15 @@
     batchCard: $("batchCard"),
     batchList: $("batchList"),
     batchStatus: $("batchStatus"),
+    batchCounts: $("batchCounts"),
     batchError: $("batchError"),
     batchOverall: $("batchOverall"),
     batchStop: $("batchStop"),
     batchSaveDir: $("batchSaveDir"),
+    batchRetryFailed: $("batchRetryFailed"),
     batchDownloadAll: $("batchDownloadAll"),
     batchClear: $("batchClear"),
+    batchDlNote: $("batchDlNote"),
     pasteBtn: $("pasteBtn"),
     pasteBtnLabel: $("pasteBtnLabel"),
     pasteHint: $("pasteHint"),
@@ -48,25 +52,53 @@
     afterTag: $("afterTag"),
     zoomBtn: $("zoomBtn"),
     zoomLabel: $("zoomLabel"),
+    viewModes: $("viewModes"),
+    modeBtns: Array.from(document.querySelectorAll("#viewModes .mode-btn")),
+    peekBtn: $("peekBtn"),
+    pinPickBtn: $("pinPickBtn"),
+    pinPickLabel: $("pinPickLabel"),
+    pinLayer: $("pinLayer"),
+    pinBox: $("pinBox"),
+    pinLabel: $("pinLabel"),
+    pinHandle: $("pinHandle"),
     frameTime: $("frameTime"),
     frameTimeVal: $("frameTimeVal"),
-    splitVal: $("splitVal"),
     detectStatus: $("detectStatus"),
     detectStatusIcon: $("detectStatusIcon"),
     detectStatusText: $("detectStatusText"),
+    scorePanel: $("scorePanel"),
+    scorePick: $("scorePick"),
+    scoreFillOld: $("scoreFillOld"),
+    scoreFillNew: $("scoreFillNew"),
+    scoreFillVeo: $("scoreFillVeo"),
+    scoreValOld: $("scoreValOld"),
+    scoreValNew: $("scoreValNew"),
+    scoreValVeo: $("scoreValVeo"),
+    scoreConfidence: $("scoreConfidence"),
     progressBox: $("progressBox"),
     stage: $("stage"),
     percent: $("percent"),
     barFill: $("barFill"),
+    progressMeta: $("progressMeta"),
+    cancelRunBtn: $("cancelRunBtn"),
     engineLog: $("engineLog"),
     result: $("result"),
     resultVideo: $("resultVideo"),
+    resultOriginal: $("resultOriginal"),
+    resultOriginalWrap: $("resultOriginalWrap"),
+    resultCompareBtn: $("resultCompareBtn"),
+    resultChips: $("resultChips"),
     download: $("download"),
     resultSize: $("resultSize"),
     againBtn: $("againBtn"),
     topProgress: $("topProgress"),
     dropOverlay: $("dropOverlay"),
     error: $("error"),
+    presetButtons: $("presetButtons"),
+    presetBadge: $("presetBadge"),
+    customBadge: $("customBadge"),
+    presetHelp: $("presetHelp"),
+    unsavedPill: $("unsavedPill"),
     engineMode: $("engineMode"),
     bitrateMult: $("bitrateMult"),
     strength: $("strength"),
@@ -104,7 +136,9 @@
   let currentBuffer = null;
   let resultUrl = null;
   let resultShareFile = null;
+  let resultOriginalUrl = null;
   let previewImage = null;
+  let previewDims = null;
   let busy = false;
   let previewToken = 0;   // cancels an auto-preview when a new file is loaded
   let detection = null;   // cached __erasioDetect.detect() result for this file
@@ -117,13 +151,76 @@
   let stallNoticeAt = 0;
   let zoomed = false;
   let splitBeforeZoom = 50;
+  let viewMode = "split";
+  let panX = 0;
+  let panY = 0;
+  let panDrag = null;
+  let lastPanTap = { t: 0, x: 0, y: 0 };
+  let isPeeking = false;
+  let pinArmed = false;
+  let pinDrag = null;
+  let pinRefreshTimer = 0;
+  let scrubBubbleTimer = 0;
+  let clipMeta = null;
+  let savedSnapshot = null;
+  let runState = null;
+  let runTicker = null;
+  let activeEngineJob = null;
+  let batchDrag = null;
+  let batchStallNote = "";
+  let lastBatchLiveAt = 0;
+  let batchThumbQueue = [];
+  let batchThumbBusy = false;
+  let batchStartedAt = 0;
+  let videoSyncLock = false;
   let supportsDisplayTransition;
 
   const isTouch = !!(window.matchMedia && window.matchMedia("(pointer: coarse)").matches);
+  const mobileQuery = window.matchMedia ? window.matchMedia("(max-width: 900px)") : { matches: false };
   const caps = { base: false, decoder: null, encoder: null };
   const DRAG_HINT = isTouch
     ? "Swipe the handle to compare before and after."
     : "Drag the handle to compare before and after.";
+
+  const clamp = (v, lo, hi) => Math.min(Math.max(v, lo), hi);
+
+  // Quality presets. Balanced mirrors the shipped defaults; Fast trades a
+  // little detail for a smaller/faster encode; Max Quality raises the bitrate
+  // and edge blend. Removal strength stays at Erasio's calibrated 1.00×.
+  const PRESETS = {
+    fast: {
+      label: "Fast",
+      bitrateMult: "0.8",
+      strength: "1",
+      edgeMode: "auto",
+      cleanup: "0.5",
+      help: "Smaller file and quicker encode — compact 0.8× bitrate.",
+    },
+    balanced: {
+      label: "Balanced",
+      bitrateMult: "1",
+      strength: "1",
+      edgeMode: "auto",
+      cleanup: "0.6",
+      help: "Balanced matches Erasio's default encode.",
+    },
+    max: {
+      label: "Max Quality",
+      bitrateMult: "1.35",
+      strength: "1",
+      edgeMode: "auto",
+      cleanup: "0.75",
+      help: "Highest detail output — 1.35× bitrate with a stronger edge blend.",
+    },
+  };
+  const DEFAULT_SETTINGS = Object.freeze({
+    engineMode: "auto",
+    bitrateMult: "1",
+    strength: "1",
+    edgeMode: "auto",
+    cleanup: "0.6",
+    forceRun: false,
+  });
 
   // Erasio's shipped video defaults (Object.freeze `Ru` in the side panel).
   const settings = {
@@ -164,6 +261,147 @@
     if (bytes < 1024) return bytes + " B";
     if (bytes < 1024 * 1024) return (bytes / 1024).toFixed(1) + " KB";
     return (bytes / 1024 / 1024).toFixed(1) + " MB";
+  }
+
+  function formatClock(seconds) {
+    let sec = Number(seconds);
+    if (!isFinite(sec) || sec < 0) sec = 0;
+    const total = Math.round(sec);
+    const h = Math.floor(total / 3600);
+    const m = Math.floor((total % 3600) / 60);
+    const s = total % 60;
+    const pad = (n) => String(n).padStart(2, "0");
+    return h > 0 ? h + ":" + pad(m) + ":" + pad(s) : m + ":" + pad(s);
+  }
+
+  function formatEta(seconds) {
+    if (seconds == null || !isFinite(seconds)) return null;
+    return seconds < 1 ? "<1s" : formatClock(seconds);
+  }
+
+  // ---------- lightweight MP4 metadata probe ----------
+  // Reads only the `moov` box through File.slice so the frame scrubber and ETAs
+  // know duration / frame count / fps before anything is decoded or encoded.
+
+  function fourcc(view, off) {
+    return String.fromCharCode(
+      view.getUint8(off), view.getUint8(off + 1), view.getUint8(off + 2), view.getUint8(off + 3)
+    );
+  }
+
+  function eachBox(view, start, end, fn) {
+    let off = start;
+    let guard = 0;
+    while (off + 8 <= end && guard++ < 4096) {
+      let size = view.getUint32(off);
+      const type = fourcc(view, off + 4);
+      let header = 8;
+      if (size === 1) {
+        if (off + 16 > end) break;
+        size = view.getUint32(off + 8) * 4294967296 + view.getUint32(off + 12);
+        header = 16;
+      } else if (size === 0) {
+        size = end - off;
+      }
+      if (size < header || off + size > end) break;
+      fn(type, off + header, off + size);
+      off += size;
+    }
+  }
+
+  function readTimeHeader(view, start, end) {
+    if (start + 4 > end) return null;
+    const version = view.getUint8(start);
+    if (version === 1) {
+      if (start + 32 > end) return null;
+      return {
+        timescale: view.getUint32(start + 20),
+        duration: view.getUint32(start + 24) * 4294967296 + view.getUint32(start + 28),
+      };
+    }
+    if (start + 20 > end) return null;
+    return { timescale: view.getUint32(start + 12), duration: view.getUint32(start + 16) };
+  }
+
+  function parseMoov(buffer) {
+    const view = new DataView(buffer);
+    let movie = null;
+    let videoFrames = 0;
+    let videoTimescale = 0;
+    let videoDuration = 0;
+    eachBox(view, 0, view.byteLength, (type, start, end) => {
+      if (type === "mvhd") {
+        movie = readTimeHeader(view, start, end);
+      } else if (type === "trak") {
+        let isVideo = false;
+        let frames = 0;
+        let mdhd = null;
+        eachBox(view, start, end, (t2, s2, e2) => {
+          if (t2 !== "mdia") return;
+          eachBox(view, s2, e2, (t3, s3, e3) => {
+            if (t3 === "mdhd") {
+              mdhd = readTimeHeader(view, s3, e3);
+            } else if (t3 === "hdlr" && s3 + 12 <= e3) {
+              if (fourcc(view, s3 + 8) === "vide") isVideo = true;
+            } else if (t3 === "minf") {
+              eachBox(view, s3, e3, (t4, s4, e4) => {
+                if (t4 !== "stbl") return;
+                eachBox(view, s4, e4, (t5, s5, e5) => {
+                  if (t5 === "stsz" && s5 + 12 <= e5) frames = view.getUint32(s5 + 8);
+                });
+              });
+            }
+          });
+        });
+        if (isVideo) {
+          if (frames) videoFrames = frames;
+          if (mdhd) {
+            videoTimescale = mdhd.timescale;
+            videoDuration = mdhd.duration;
+          }
+        }
+      }
+    });
+    const movieDur = movie && movie.timescale ? movie.duration / movie.timescale : 0;
+    const videoDur = videoTimescale ? videoDuration / videoTimescale : 0;
+    const duration = movieDur > 0 ? movieDur : videoDur;
+    if (!(duration > 0) || !isFinite(duration)) return null;
+    const frames = videoFrames || Math.max(1, Math.round(duration * 30));
+    let fps = frames / duration;
+    if (!isFinite(fps) || fps < 1 || fps > 240) fps = videoDur > 0 ? frames / videoDur : 30;
+    if (!isFinite(fps) || fps < 1 || fps > 240) fps = 30;
+    return { duration, frames, fps };
+  }
+
+  async function readClipMeta(file) {
+    if (!file || typeof file.slice !== "function") return null;
+    try {
+      const size = file.size;
+      let offset = 0;
+      let guard = 0;
+      while (offset + 8 <= size && guard++ < 512) {
+        const head = await file.slice(offset, offset + 16).arrayBuffer();
+        if (head.byteLength < 8) break;
+        const hv = new DataView(head);
+        let boxSize = hv.getUint32(0);
+        const type = fourcc(hv, 4);
+        let header = 8;
+        if (boxSize === 1) {
+          if (head.byteLength < 16) break;
+          boxSize = hv.getUint32(8) * 4294967296 + hv.getUint32(12);
+          header = 16;
+        } else if (boxSize === 0) {
+          boxSize = size - offset;
+        }
+        if (boxSize < header) break;
+        if (type === "moov") {
+          const body = await file.slice(offset + header, offset + Math.min(boxSize, size - offset)).arrayBuffer();
+          return parseMoov(body);
+        }
+        offset += boxSize;
+      }
+    } catch (err) { /* metadata is a nicety, never block the file */ }
+    return null;
   }
 
   // Probe whether display: none transitions actually animate on this engine
@@ -260,11 +498,20 @@
   }
 
   // Before/after comparator: clip the cleaned layer from the left by `v`%.
-  function setCompare(v) {
+  // The split % lives on the knob as a transient label while dragging.
+  function setCompare(v, fromUser) {
     const value = Math.max(0, Math.min(100, Number(v) || 0));
     el.compare.style.setProperty("--split", value + "%");
     el.compareRange.value = String(value);
-    if (el.splitVal) el.splitVal.textContent = "Split " + Math.round(value) + "%";
+    const knob = el.compare.querySelector(".compare-knob");
+    if (knob) knob.dataset.split = Math.round(value) + "%";
+    if (fromUser) flashSplitBubble();
+  }
+
+  function flashSplitBubble() {
+    el.compare.classList.add("is-scrubbing");
+    clearTimeout(scrubBubbleTimer);
+    scrubBubbleTimer = setTimeout(() => el.compare.classList.remove("is-scrubbing"), 900);
   }
 
   function updateZoomOrigin(box, width, height) {
@@ -280,6 +527,70 @@
     el.compare.style.setProperty("--zy", cy.toFixed(1) + "%");
   }
 
+  // ---------- compare view modes / zoom-pan / peek / pin overlay ----------
+
+  function setViewMode(mode) {
+    if (mode !== "before" && mode !== "split" && mode !== "after") mode = "split";
+    viewMode = mode;
+    if (el.compare) el.compare.dataset.view = mode;
+    if (el.modeBtns) {
+      el.modeBtns.forEach((btn) => btn.setAttribute("aria-pressed", String(btn.dataset.view === mode)));
+    }
+  }
+
+  function applyPan() {
+    if (!el.compare) return;
+    el.compare.style.setProperty("--pan-x", panX.toFixed(1) + "px");
+    el.compare.style.setProperty("--pan-y", panY.toFixed(1) + "px");
+  }
+
+  function resetPan() {
+    panX = 0;
+    panY = 0;
+    applyPan();
+  }
+
+  function clampPan() {
+    const rect = el.compare.getBoundingClientRect();
+    const w = rect.width || 1;
+    const h = rect.height || 1;
+    const zx = (parseFloat(el.compare.style.getPropertyValue("--zx")) || 88) / 100;
+    const zy = (parseFloat(el.compare.style.getPropertyValue("--zy")) || 88) / 100;
+    const ox = zx * w;
+    const oy = zy * h;
+    panX = clamp(panX, 2 * ox - 2 * w, 2 * ox);
+    panY = clamp(panY, 2 * oy - 2 * h, 2 * oy);
+    applyPan();
+  }
+
+  function stopPeek(e) {
+    if (e && e.pointerId != null) {
+      try { el.peekBtn.releasePointerCapture(e.pointerId); } catch (_) { /* not captured */ }
+    }
+    if (!isPeeking) return;
+    isPeeking = false;
+    el.compare.classList.remove("is-peeking");
+    if (el.peekBtn) {
+      el.peekBtn.setAttribute("aria-pressed", "false");
+      el.peekBtn.classList.remove("is-active");
+    }
+  }
+
+  function startPeek(e) {
+    if (!el.canvasBox.classList.contains("has-after")) return;
+    if (e) {
+      e.preventDefault();
+      if (e.pointerId != null) {
+        try { el.peekBtn.setPointerCapture(e.pointerId); } catch (_) { /* ignore */ }
+      }
+    }
+    if (isPeeking) return;
+    isPeeking = true;
+    el.compare.classList.add("is-peeking");
+    el.peekBtn.setAttribute("aria-pressed", "true");
+    el.peekBtn.classList.add("is-active");
+  }
+
   function setZoom(on) {
     const next = !!on;
     if (next === zoomed) return;
@@ -287,15 +598,303 @@
     el.compare.classList.toggle("is-zoomed", zoomed);
     if (el.zoomBtn) el.zoomBtn.setAttribute("aria-pressed", String(zoomed));
     if (el.zoomLabel) el.zoomLabel.textContent = zoomed ? "Zoom 3×" : "Zoom 1×";
-    if (el.canvasBox.classList.contains("has-after")) {
-      if (zoomed) {
+    panDrag = null;
+    el.compare.classList.remove("is-panning");
+    stopPeek();
+    if (zoomed) {
+      panX = 0;
+      panY = 0;
+      applyPan();
+      if (el.canvasBox.classList.contains("has-after")) {
         splitBeforeZoom = Number(el.compareRange.value) || 50;
         const zx = parseFloat(el.compare.style.getPropertyValue("--zx")) || 88;
         setCompare(zx);
-      } else {
-        setCompare(splitBeforeZoom);
       }
+      el.compareHint.textContent = "Zoomed 3× — drag to pan, double-tap (or double-click) to reset.";
+    } else {
+      resetPan();
+      if (el.canvasBox.classList.contains("has-after")) setCompare(splitBeforeZoom);
+      el.compareHint.textContent = DRAG_HINT + " Toggle Zoom 3× to inspect the corner up close.";
     }
+  }
+
+  function updatePinPickUI() {
+    if (!el.pinPickBtn) return;
+    el.pinPickBtn.setAttribute("aria-pressed", String(pinArmed));
+    el.compare.classList.toggle("is-pick-armed", pinArmed);
+    if (el.pinPickLabel) {
+      el.pinPickLabel.textContent = pinArmed ? (isTouch ? "Tap the mark" : "Click the mark") : "Pin mark";
+    }
+  }
+
+  function setPinArmed(on) {
+    const next = !!on && el.canvasBox.classList.contains("has-after");
+    if (next && zoomed) setZoom(false);
+    pinArmed = next;
+    updatePinPickUI();
+    if (pinArmed) {
+      el.compareHint.textContent = isTouch
+        ? "Tap the watermark on the frame to move the white pin there."
+        : "Click the watermark on the frame to move the white pin there.";
+    }
+  }
+
+  function pinSizeLimits(family, width, height) {
+    const base = baseMaskSize(family, width, height);
+    return {
+      base,
+      lo: Math.max(8, Math.round(base * 0.5)),
+      hi: Math.max(8, Math.round(base * 3)),
+    };
+  }
+
+  // What the overlay currently draws: the manual pin, or the detected mark.
+  function currentPinOverlay() {
+    if (!previewImage) return null;
+    const width = (previewDims && previewDims.width) || previewImage.width;
+    const height = (previewDims && previewDims.height) || previewImage.height;
+    if (!width || !height) return null;
+    if (el.pinPosition.checked) {
+      const family = uiFamily();
+      const base = baseMaskSize(family, width, height);
+      const b = pinBox(width, height, base);
+      return { x: b.x, y: b.y, w: b.size, h: b.size, width, height, manual: true, label: "Pinned · " + b.size + "px" };
+    }
+    if (detection && detection.chosen === "diamond" && detection.logo) {
+      const l = detection.logo;
+      return {
+        x: l.x, y: l.y, w: l.side, h: l.side, width, height, manual: false,
+        label: (l.family === "new" ? "2026" : "Logo") + " · " + l.side + "px",
+      };
+    }
+    if (detection && detection.chosen === "veo" && detection.veo) {
+      const v = detection.veo;
+      return {
+        x: v.x, y: v.y, w: v.width, h: v.height, width, height, manual: false,
+        label: "Veo · " + v.width + "px",
+      };
+    }
+    return null;
+  }
+
+  function syncPinOverlay() {
+    if (!el.pinLayer || !el.pinBox) return;
+    const info = currentPinOverlay();
+    if (!info) {
+      el.pinLayer.hidden = true;
+      el.pinBox.hidden = true;
+      el.pinLayer.classList.remove("is-manual");
+      return;
+    }
+    el.pinLayer.hidden = false;
+    el.pinBox.hidden = false;
+    el.pinBox.style.left = ((info.x / info.width) * 100).toFixed(3) + "%";
+    el.pinBox.style.top = ((info.y / info.height) * 100).toFixed(3) + "%";
+    el.pinBox.style.width = ((info.w / info.width) * 100).toFixed(3) + "%";
+    el.pinBox.style.height = ((info.h / info.height) * 100).toFixed(3) + "%";
+    if (el.pinLabel) el.pinLabel.textContent = info.label;
+    el.pinLayer.classList.toggle("is-manual", !!info.manual);
+  }
+
+  function ensurePinEnabledFromCurrentBox() {
+    if (el.pinPosition.checked) return;
+    const info = currentPinOverlay();
+    if (!info) return;
+    el.posSize.value = String(Math.round(info.w));
+    el.posDx.value = String(Math.max(0, Math.round(info.width - info.x - info.w)));
+    el.posDy.value = String(Math.max(0, Math.round(info.height - info.y - info.h)));
+    el.pinPosition.checked = true;
+  }
+
+  function placePinAt(clientX, clientY) {
+    if (!previewImage) { setPinArmed(false); return; }
+    const width = (previewDims && previewDims.width) || previewImage.width;
+    const height = (previewDims && previewDims.height) || previewImage.height;
+    const rect = el.compare.getBoundingClientRect();
+    if (!width || !height || !rect.width || !rect.height) return;
+    const px = clamp((clientX - rect.left) / rect.width, 0, 1) * width;
+    const py = clamp((clientY - rect.top) / rect.height, 0, 1) * height;
+    const family = uiFamily();
+    const limits = pinSizeLimits(family, width, height);
+    let size = limits.base;
+    if (detection && detection.chosen === "diamond" && detection.logo && detection.logo.side) {
+      size = detection.logo.side;
+    } else if (el.pinPosition.checked) {
+      const cur = Math.round(Number(el.posSize.value) || 0);
+      if (cur >= 8) size = cur;
+    }
+    size = clamp(Math.round(size), limits.lo, limits.hi);
+    const bx = clamp(Math.round(px - size / 2), 0, Math.max(0, width - size));
+    const by = clamp(Math.round(py - size / 2), 0, Math.max(0, height - size));
+    el.posSize.value = String(size);
+    el.posDx.value = String(Math.max(0, Math.round(width - (bx + size))));
+    el.posDy.value = String(Math.max(0, Math.round(height - (by + size))));
+    el.pinPosition.checked = true;
+    setPinArmed(false);
+    el.compareHint.textContent = DRAG_HINT + " White box pinned — drag it to fine-tune.";
+    syncPinOverlay();
+    schedulePinPreview(0);
+  }
+
+  function beginPinDrag(e, mode) {
+    if (zoomed || pinArmed || busy) return;
+    if (e.button != null && e.button !== 0 && e.pointerType === "mouse") return;
+    const width = (previewDims && previewDims.width) || (previewImage && previewImage.width);
+    const height = (previewDims && previewDims.height) || (previewImage && previewImage.height);
+    if (!width || !height) return;
+    if (!el.pinPosition.checked) ensurePinEnabledFromCurrentBox();
+    const rect = el.compare.getBoundingClientRect();
+    if (!rect.width || !rect.height) return;
+    const b = currentPinOverlay();
+    if (!b) return;
+    e.preventDefault();
+    e.stopPropagation();
+    const handle = mode === "resize" ? el.pinHandle : el.pinBox;
+    try { handle.setPointerCapture(e.pointerId); } catch (_) { /* ignore */ }
+    const limits = pinSizeLimits(uiFamily(), width, height);
+    pinDrag = {
+      id: e.pointerId, mode, handle,
+      startX: e.clientX, startY: e.clientY,
+      boxX: b.x, boxY: b.y, size: Math.round(b.w),
+      width, height,
+      scaleX: width / rect.width, scaleY: height / rect.height,
+      lo: limits.lo, hi: limits.hi,
+    };
+    el.pinBox.classList.add("is-dragging");
+    syncPinOverlay();
+  }
+
+  function movePinDrag(e) {
+    if (!pinDrag || e.pointerId !== pinDrag.id) return;
+    e.preventDefault();
+    const dx = (e.clientX - pinDrag.startX) * pinDrag.scaleX;
+    const dy = (e.clientY - pinDrag.startY) * pinDrag.scaleY;
+    const W = pinDrag.width;
+    const H = pinDrag.height;
+    let x = pinDrag.boxX;
+    let y = pinDrag.boxY;
+    let size = pinDrag.size;
+    if (pinDrag.mode === "move") {
+      x = clamp(pinDrag.boxX + dx, 0, Math.max(0, W - size));
+      y = clamp(pinDrag.boxY + dy, 0, Math.max(0, H - size));
+    } else {
+      size = clamp(Math.round(pinDrag.size + (dx + dy) / 2), pinDrag.lo, Math.min(pinDrag.hi, W, H));
+      x = clamp(pinDrag.boxX, 0, Math.max(0, W - size));
+      y = clamp(pinDrag.boxY, 0, Math.max(0, H - size));
+    }
+    el.posSize.value = String(size);
+    el.posDx.value = String(Math.max(0, Math.round(W - (x + size))));
+    el.posDy.value = String(Math.max(0, Math.round(H - (y + size))));
+    syncPinOverlay();
+  }
+
+  function endPinDrag(e, cancelled) {
+    if (!pinDrag || (e && e.pointerId !== pinDrag.id)) return;
+    const info = pinDrag;
+    pinDrag = null;
+    try { info.handle.releasePointerCapture(info.id); } catch (_) { /* ignore */ }
+    el.pinBox.classList.remove("is-dragging");
+    if (!cancelled) {
+      el.compareHint.textContent = DRAG_HINT + " Pin moved — drag the box to fine-tune.";
+      schedulePinPreview(0);
+    }
+  }
+
+  function onPinFieldEdit() {
+    if (!el.pinPosition.checked) el.pinPosition.checked = true;
+    syncPinOverlay();
+    schedulePinPreview(180);
+  }
+
+  function schedulePinPreview(delay) {
+    clearTimeout(pinRefreshTimer);
+    pinRefreshTimer = setTimeout(() => { void refreshCleanFromPin(); }, delay);
+  }
+
+  async function refreshCleanFromPin() {
+    if (!currentBuffer || busy || !previewImage) return;
+    const hasAfter = el.canvasBox.classList.contains("has-after");
+    if (!hasAfter && !el.pinPosition.checked) return;
+    const mode = el.engineMode.value;
+    const unpinnedVeo = mode === "veo" || (mode === "auto" && detection && detection.chosen === "veo" && !el.pinPosition.checked);
+    if (unpinnedVeo) return;
+    const token = previewToken;
+    try {
+      const candidate = await previewCandidate(previewImage);
+      if (!candidate || token !== previewToken) return;
+      const split = zoomed ? Number(el.compareRange.value) : (Number(el.compareRange.value) || 50);
+      showCleanPreview(candidate, split);
+    } catch (err) {
+      dbg("pin preview failed: " + (err && err.message ? err.message : String(err)));
+    }
+  }
+
+  // Zoomed pan: drag anywhere on the frame. A quick double-tap / double-click resets to 1×.
+  function onComparePointerDown(e) {
+    if (e.button != null && e.button !== 0 && e.pointerType === "mouse") return;
+    if (pinArmed) {
+      e.preventDefault();
+      placePinAt(e.clientX, e.clientY);
+      return;
+    }
+    if (!zoomed) return;
+    e.preventDefault();
+    panDrag = {
+      id: e.pointerId, startX: e.clientX, startY: e.clientY,
+      panX, panY, moved: false, startedAt: performance.now(),
+    };
+    try { el.compare.setPointerCapture(e.pointerId); } catch (_) { /* ignore */ }
+    el.compare.classList.add("is-panning");
+  }
+
+  function onComparePointerMove(e) {
+    if (!panDrag || e.pointerId !== panDrag.id) return;
+    const dx = e.clientX - panDrag.startX;
+    const dy = e.clientY - panDrag.startY;
+    if (Math.abs(dx) + Math.abs(dy) > 4) panDrag.moved = true;
+    panX = panDrag.panX + dx;
+    panY = panDrag.panY + dy;
+    clampPan();
+  }
+
+  function onComparePointerUp(e) {
+    if (!panDrag || e.pointerId !== panDrag.id) return;
+    const info = panDrag;
+    panDrag = null;
+    el.compare.classList.remove("is-panning");
+    try { el.compare.releasePointerCapture(e.pointerId); } catch (_) { /* ignore */ }
+    if (!zoomed) return;
+    if (!info.moved && performance.now() - info.startedAt < 350) {
+      const now = performance.now();
+      const dx = e.clientX - lastPanTap.x;
+      const dy = e.clientY - lastPanTap.y;
+      if (now - lastPanTap.t < 380 && Math.abs(dx) < 32 && Math.abs(dy) < 32) {
+        lastPanTap = { t: 0, x: 0, y: 0 };
+        setZoom(false);
+        return;
+      }
+      lastPanTap = { t: now, x: e.clientX, y: e.clientY };
+    } else {
+      lastPanTap = { t: 0, x: 0, y: 0 };
+    }
+  }
+
+  function onComparePointerCancel(e) {
+    if (!panDrag || e.pointerId !== panDrag.id) return;
+    panDrag = null;
+    el.compare.classList.remove("is-panning");
+  }
+
+  function resetCompareModes() {
+    pinArmed = false;
+    pinDrag = null;
+    panDrag = null;
+    updatePinPickUI();
+    stopPeek();
+    el.compare.classList.remove("is-panning", "is-scrubbing", "is-pick-armed");
+    clearTimeout(scrubBubbleTimer);
+    resetPan();
+    setViewMode("split");
   }
 
   function currentFrameFraction() {
@@ -304,16 +903,135 @@
     return pct / 100;
   }
 
+  function updateFrameReadout() {
+    const pct = el.frameTime ? Math.max(5, Math.min(95, Number(el.frameTime.value) || 5)) : 5;
+    const meta = clipMeta;
+    let text = pct + "%";
+    let aria = text;
+    if (meta && meta.duration > 0 && meta.frames > 0) {
+      const idx = Math.min(meta.frames - 1, Math.max(0, Math.floor((pct / 100) * meta.frames)));
+      const t = Math.min(meta.duration, idx / meta.fps);
+      text = `${formatClock(t)} / ${formatClock(meta.duration)} · Frame ${idx + 1}`;
+      aria = `${formatClock(t)} of ${formatClock(meta.duration)}, frame ${idx + 1}`;
+    }
+    if (el.frameTimeVal) el.frameTimeVal.textContent = text;
+    if (el.frameTime) el.frameTime.setAttribute("aria-valuetext", aria);
+  }
+
+  function setResultCompare(on) {
+    const next = !!on && !!el.result && !el.result.hidden;
+    el.result.classList.toggle("is-comparing", next);
+    if (el.resultCompareBtn) {
+      el.resultCompareBtn.setAttribute("aria-pressed", String(next));
+      el.resultCompareBtn.textContent = next ? "Hide original" : "Compare with original";
+    }
+    if (el.resultOriginalWrap) el.resultOriginalWrap.hidden = !next;
+    if (el.resultOriginal) {
+      if (next) {
+        if (!resultOriginalUrl && currentFile) resultOriginalUrl = URL.createObjectURL(currentFile);
+        if (resultOriginalUrl) {
+          if (el.resultOriginal.src !== resultOriginalUrl) el.resultOriginal.src = resultOriginalUrl;
+          el.resultOriginal.onloadedmetadata = () => {
+            if (!el.result || !el.result.classList.contains("is-comparing")) return;
+            try { el.resultOriginal.currentTime = (el.resultVideo && el.resultVideo.currentTime) || 0; } catch (_) { /* ignore */ }
+          };
+          try {
+            el.resultOriginal.currentTime = (el.resultVideo && el.resultVideo.currentTime) || 0;
+          } catch (_) { /* metadata not ready yet */ }
+          if (el.resultVideo && !el.resultVideo.paused) {
+            const p = el.resultOriginal.play();
+            if (p && typeof p.catch === "function") p.catch(() => {});
+          }
+        }
+      } else {
+        el.resultOriginal.pause();
+      }
+    }
+  }
+
+  // Keep the cleaned clip and the "Compare with original" clip in lockstep:
+  // play/pause/seek on either one mirrors onto the other while comparing.
+  function bindResultVideoSync() {
+    if (!el.resultVideo || !el.resultOriginal) return;
+    const pair = [[el.resultVideo, el.resultOriginal], [el.resultOriginal, el.resultVideo]];
+    const run = (fn) => {
+      if (videoSyncLock) return;
+      if (!el.result || el.result.hidden || !el.result.classList.contains("is-comparing")) return;
+      videoSyncLock = true;
+      try { fn(); } finally { videoSyncLock = false; }
+    };
+    pair.forEach(([a, b]) => {
+      a.addEventListener("play", () => run(() => {
+        try {
+          if (isFinite(a.currentTime) && Math.abs(b.currentTime - a.currentTime) > 0.15) b.currentTime = a.currentTime;
+        } catch (_) { /* ignore */ }
+        if (b.paused) {
+          const p = b.play();
+          if (p && typeof p.catch === "function") p.catch(() => {});
+        }
+      }));
+      a.addEventListener("pause", () => run(() => {
+        if (!b.paused && !b.ended) b.pause();
+      }));
+      a.addEventListener("seeking", () => run(() => {
+        try {
+          if (isFinite(a.currentTime) && Math.abs(b.currentTime - a.currentTime) > 0.08) b.currentTime = a.currentTime;
+        } catch (_) { /* ignore */ }
+      }));
+      a.addEventListener("ended", () => run(() => {
+        try { b.pause(); } catch (_) { /* ignore */ }
+      }));
+    });
+  }
+
+  function resetResultUI() {
+    if (el.result) el.result.classList.remove("is-comparing");
+    if (el.resultCompareBtn) {
+      el.resultCompareBtn.setAttribute("aria-pressed", "false");
+      el.resultCompareBtn.textContent = "Compare with original";
+    }
+    if (el.resultOriginalWrap) el.resultOriginalWrap.hidden = true;
+    if (el.resultOriginal) {
+      el.resultOriginal.pause();
+      el.resultOriginal.removeAttribute("src");
+      try { el.resultOriginal.load(); } catch (_) { /* ignore */ }
+    }
+    if (resultOriginalUrl) {
+      URL.revokeObjectURL(resultOriginalUrl);
+      resultOriginalUrl = null;
+    }
+    if (el.resultChips) {
+      el.resultChips.replaceChildren();
+      el.resultChips.hidden = true;
+    }
+    if (el.download) el.download.textContent = "Download clean MP4";
+  }
+
+  function scrollResultIntoView() {
+    if (!el.result || el.result.hidden) return;
+    const reduce = window.matchMedia && window.matchMedia("(prefers-reduced-motion: reduce)").matches;
+    try {
+      el.result.scrollIntoView({ behavior: reduce ? "auto" : "smooth", block: "center" });
+    } catch (_) {
+      el.result.scrollIntoView();
+    }
+  }
+
   function resetUI() {
     previewToken++;
     currentFile = null;
     currentBuffer = null;
     previewImage = null;
+    previewDims = null;
     detection = null;
+    clipMeta = null;
+    renderScorePanel(null);
     setZoom(false);
+    resetCompareModes();
+    syncPinOverlay();
     updateZoomOrigin(null);
     if (el.frameTime) el.frameTime.value = "5";
-    if (el.frameTimeVal) el.frameTimeVal.textContent = "5%";
+    updateFrameReadout();
     el.file.value = "";
     el.fileCard.hidden = true;
     el.fileDims.hidden = true;
@@ -325,8 +1043,11 @@
     el.afterTag.classList.remove("working");
     el.detectStatus.hidden = true;
     el.progressBox.hidden = true;
+    if (el.progressMeta) { el.progressMeta.hidden = true; el.progressMeta.textContent = ""; }
+    if (el.cancelRunBtn) { el.cancelRunBtn.hidden = true; el.cancelRunBtn.disabled = false; }
     el.result.hidden = true;
     el.shareBtn.hidden = true;
+    resetResultUI();
     if (el.topProgress) {
       el.topProgress.style.width = "0%";
       el.topProgress.classList.remove("active");
@@ -530,6 +1251,71 @@
     } catch (err) { /* ignore malformed storage */ }
   }
 
+  function settingSnapshot() {
+    return JSON.stringify({
+      engineMode: el.engineMode.value,
+      bitrateMult: el.bitrateMult ? el.bitrateMult.value : "1",
+      strength: Number(el.strength.value).toFixed(2),
+      edgeMode: el.edgeMode.value,
+      cleanup: Number(el.cleanup.value).toFixed(2),
+      forceRun: !!el.forceRun.checked,
+    });
+  }
+
+  function currentPresetKey() {
+    const b = el.bitrateMult ? el.bitrateMult.value : "1";
+    const st = Number(el.strength.value);
+    const ed = el.edgeMode.value;
+    const cl = Number(el.cleanup.value);
+    for (const key of Object.keys(PRESETS)) {
+      const p = PRESETS[key];
+      if (b === p.bitrateMult && Math.abs(st - Number(p.strength)) < 0.011 &&
+          ed === p.edgeMode && Math.abs(cl - Number(p.cleanup)) < 0.001) return key;
+    }
+    return null;
+  }
+
+  function syncDirty() {
+    if (!el.unsavedPill) return;
+    const dirty = savedSnapshot != null && settingSnapshot() !== savedSnapshot;
+    el.unsavedPill.hidden = !dirty;
+    if (dirty && el.applyStatus) el.applyStatus.textContent = "";
+  }
+
+  function syncPresetUI() {
+    const key = currentPresetKey();
+    if (el.presetButtons) {
+      el.presetButtons.querySelectorAll(".preset-btn").forEach((btn) => {
+        btn.setAttribute("aria-pressed", String(btn.dataset.preset === key));
+      });
+    }
+    const label = key ? PRESETS[key].label : "Custom";
+    if (el.presetBadge) {
+      el.presetBadge.textContent = label;
+      el.presetBadge.classList.toggle("is-custom", !key);
+    }
+    if (el.customBadge) el.customBadge.hidden = !!key;
+    if (el.presetHelp) {
+      el.presetHelp.textContent = key ? PRESETS[key].help
+        : "Custom settings — not one of the three presets. Save settings to keep them.";
+    }
+    syncDirty();
+  }
+
+  function applyPreset(key) {
+    const p = PRESETS[key];
+    if (!p) return;
+    if (el.bitrateMult) el.bitrateMult.value = p.bitrateMult;
+    el.strength.value = p.strength;
+    el.edgeMode.value = p.edgeMode;
+    el.cleanup.value = p.cleanup;
+    syncLabels();
+    syncPresetUI();
+    readSettings();
+    el.applyStatus.textContent = "";
+    dbg("preset: " + p.label);
+  }
+
   async function publishConfig() {
     if (!newMaps) newMaps = await window.__erasioDetect.loadNewMaps();
     const config = {
@@ -547,8 +1333,37 @@
       const text = args.map((a) => (typeof a === "string" ? a : String(a))).join(" ");
       if (text.includes("[Erasio Video]") || text.includes("[Erasio Veo]")) {
         dbg(text.replace(/^.*\[Erasio (?:Video|Veo)\]\s*/, ""));
+        const m = /Source:\s*(\d+)x(\d+),\s*(\d+)\s+frames,\s*~(\d+)fps/i.exec(text);
+        if (m) {
+          const frames = Number(m[3]);
+          const fps = Number(m[4]);
+          if (frames > 0) {
+            if (runState) {
+              runState.totalFrames = frames;
+              if (fps > 0) runState.fps = fps;
+            }
+            if (clipMeta) {
+              if (!clipMeta.frames) clipMeta.frames = frames;
+              if (fps > 0 && !clipMeta.fps) clipMeta.fps = fps;
+            }
+            const active = batchItems.find((i) => i.status === "working");
+            if (active) {
+              active.engineFrames = frames;
+              active.engineFps = fps;
+            }
+          }
+        }
       }
       original(...args);
+    };
+    const originalError = console.error.bind(console);
+    console.error = function (...args) {
+      // The cooperative cancel unwinds the engine by throwing inside its frame
+      // callback, which the engine logs as "frame patch error". Swallow that one
+      // expected line while our cancellation is unwinding.
+      const hasAbort = args.some((a) => a && a.code === "OMNI_ABORT");
+      if (hasAbort) return;
+      originalError(...args);
     };
   }
 
@@ -570,9 +1385,13 @@
     el.posSize.value = "48";
     el.forceRun.checked = false;
     try { localStorage.removeItem(STORAGE_KEY); } catch (err) { /* ignore */ }
+    savedSnapshot = settingSnapshot();
     syncLabels();
+    syncPresetUI();
     readSettings();
     detection = null;
+    renderScorePanel(null);
+    syncPinOverlay();
     el.applyStatus.textContent = "Reset to default settings.";
     publishConfig().catch(() => {});
   }
@@ -587,7 +1406,13 @@
   // Our pin UI is "gap between the frame edge and the mark". The engine stores
   // the mask's top-left as `width - dx`, so convert on the way in.
   function pinBox(width, height, maskSize) {
-    const size = Math.max(8, Math.round(Number(el.posSize.value) || maskSize || 48));
+    const base = maskSize || 48;
+    // The engine clamps maskScale to 0.5×–3× the calibrated base, so the
+    // preview overlay must clamp to the same range to stay pixel-accurate.
+    const lo = Math.max(8, Math.round(base * 0.5));
+    const hi = Math.max(lo, Math.round(base * 3));
+    const raw = Math.round(Number(el.posSize.value) || base || 48);
+    const size = Math.min(Math.max(raw, lo), hi, Math.max(8, Math.min(width, height)));
     const dx = Math.max(0, Math.round(Number(el.posDx.value)));
     const dy = Math.max(0, Math.round(Number(el.posDy.value)));
     return {
@@ -658,9 +1483,17 @@
   async function applySettings() {
     readSettings();
     saveStoredSettings();
-    await publishConfig();
-    el.applyStatus.textContent = "Saved & applied.";
+    savedSnapshot = settingSnapshot();
+    syncPresetUI();
     detection = null; // pin/size may have changed
+    renderScorePanel(null);
+    syncPinOverlay();
+    try {
+      await publishConfig();
+      el.applyStatus.textContent = "Saved settings.";
+    } catch (err) {
+      el.applyStatus.textContent = "Saved for this browser — engine config is still loading.";
+    }
   }
 
   function readSettings() {
@@ -687,10 +1520,30 @@
     currentFile = file;
     detection = null;
     previewImage = null;
+    previewDims = null;
+    clipMeta = null;
+    renderScorePanel(null);
     setZoom(false);
+    resetCompareModes();
+    syncPinOverlay();
     updateZoomOrigin(null);
     if (el.frameTime) el.frameTime.value = "5";
-    if (el.frameTimeVal) el.frameTimeVal.textContent = "5%";
+    updateFrameReadout();
+    resetResultUI();
+    if (el.resultCompareBtn) el.resultCompareBtn.hidden = true;
+    if (el.progressMeta) { el.progressMeta.hidden = true; el.progressMeta.textContent = ""; }
+    if (el.cancelRunBtn) { el.cancelRunBtn.hidden = true; el.cancelRunBtn.disabled = false; }
+    // The frame readout and ETAs use clip length/fps once the moov probe lands.
+    void readClipMeta(file).then((meta) => {
+      if (token !== previewToken || !meta) return;
+      clipMeta = meta;
+      updateFrameReadout();
+      if (runState && !runState.totalFrames) {
+        runState.totalFrames = meta.frames;
+        runState.fps = meta.fps;
+      }
+      updateProgressMeta();
+    });
     currentBuffer = await file.arrayBuffer();
     if (token !== previewToken) return; // a newer file was selected meanwhile
     el.fileName.textContent = file.name;
@@ -727,17 +1580,12 @@
     el.canvas.height = imageData.height;
     const ctx = el.canvas.getContext("2d");
     ctx.putImageData(imageData, 0, 0);
-    if (box) {
-      ctx.save();
-      ctx.strokeStyle = "#0abab5";
-      ctx.lineWidth = Math.max(1, Math.round(imageData.width / 640));
-      ctx.strokeRect(box.x + 0.5, box.y + 0.5, box.w, box.h);
-      ctx.restore();
-    }
+    previewDims = { width: imageData.width, height: imageData.height };
     updateZoomOrigin(box, imageData.width, imageData.height);
     el.canvasBox.classList.remove("has-after");
+    syncPinOverlay();
     el.compareHint.textContent = box
-      ? "Teal box marks the watermark being reversed. Use Zoom 3× or Preview cleaned to inspect."
+      ? "White box marks the watermark being reversed. Drag it to reposition; use Zoom 3× to inspect."
       : "Run “Preview cleaned” to compare before and after.";
     el.canvasBox.hidden = false;
   }
@@ -774,7 +1622,7 @@
   async function scrubFrame() {
     if (!currentBuffer || busy) return;
     const pct = Math.max(5, Math.min(95, Number(el.frameTime.value) || 5));
-    if (el.frameTimeVal) el.frameTimeVal.textContent = pct + "%";
+    updateFrameReadout();
     const token = previewToken;
     try {
       const frame = await window.__decodeVideoFrame(currentBuffer, pct / 100);
@@ -803,6 +1651,80 @@
   }
 
   // ---------- detection ----------
+
+  // Compact score panel: three engine bars, the picked engine highlighted, and
+  // one plain-language confidence line.
+  function renderScorePanel(d) {
+    if (!el.scorePanel) return;
+    if (!d) {
+      el.scorePanel.hidden = true;
+      if (el.scorePick) el.scorePick.hidden = true;
+      return;
+    }
+    const oldScore = d.scores && d.scores.old != null && isFinite(d.scores.old) ? Number(d.scores.old) : null;
+    const newScore = d.scores && d.scores.new != null && isFinite(d.scores.new) ? Number(d.scores.new) : null;
+    const veoScore = d.veo && d.veo.ncc != null && isFinite(d.veo.ncc) ? Number(d.veo.ncc) : null;
+    const rows = {
+      old: [oldScore, el.scoreFillOld, el.scoreValOld],
+      new: [newScore, el.scoreFillNew, el.scoreValNew],
+      veo: [veoScore, el.scoreFillVeo, el.scoreValVeo],
+    };
+    let picked = null;
+    if (d.chosen === "veo") picked = "veo";
+    else if (d.chosen === "diamond") picked = d.family === "new" ? "new" : "old";
+
+    for (const key of Object.keys(rows)) {
+      const val = rows[key][0];
+      const fill = rows[key][1];
+      const valEl = rows[key][2];
+      if (!fill || !valEl) continue;
+      const row = fill.closest(".score-row");
+      const width = val == null ? 0 : Math.round(clamp(val, 0, 1) * 100);
+      fill.style.width = width + "%";
+      valEl.textContent = val == null ? "—" : val.toFixed(2);
+      if (row) {
+        row.classList.toggle("is-picked", picked === key);
+        row.setAttribute("aria-current", picked === key ? "true" : "false");
+      }
+    }
+
+    if (el.scorePick) {
+      el.scorePick.hidden = !picked;
+      el.scorePick.textContent = picked === "veo" ? "Selected · Veo wordmark"
+        : picked === "new" ? "Selected · 2026 sparkle"
+          : picked === "old" ? "Selected · Logo sparkle" : "";
+    }
+
+    let conf = "";
+    if (el.scoreConfidence) el.scoreConfidence.classList.remove("is-none");
+    if (picked === "veo" && veoScore != null) {
+      conf = `${veoScore >= 0.8 ? "Strong match" : "Match"} — Veo wordmark (NCC ${veoScore.toFixed(2)})`;
+    } else if (picked === "new" || picked === "old") {
+      const sc = picked === "new" ? newScore : oldScore;
+      const other = picked === "new" ? oldScore : newScore;
+      const otherName = picked === "new" ? "logo" : "2026";
+      const label = picked === "new" ? "2026 sparkle" : "Logo sparkle";
+      if (sc != null) {
+        conf = `${sc >= 0.55 ? "Strong match" : "Match"} — ${label} ` +
+          `(${sc.toFixed(2)} vs ${otherName} ${other != null ? other.toFixed(2) : "not scored"})`;
+      }
+    }
+    if (!conf) {
+      const best = Math.max(oldScore != null ? oldScore : -1, newScore != null ? newScore : -1);
+      const gate = (window.__erasioDetect && window.__erasioDetect.GATE_PEARSON) || 0.24;
+      const veoGate = (window.__erasioDetect && window.__erasioDetect.MIN_VEO_NCC) || 0.60;
+      if (veoScore != null && veoScore >= Math.max(0.4, veoGate * 0.55)) {
+        conf = `No confident match — best Veo NCC ${veoScore.toFixed(2)} is below the ${veoGate.toFixed(2)} gate.`;
+      } else if (best >= 0) {
+        conf = `No confident match — best sparkle score ${best.toFixed(2)} is below the ${gate.toFixed(2)} gate.`;
+      } else {
+        conf = "No confident match — neither the sparkle nor Veo score cleared its gate.";
+      }
+      if (el.scoreConfidence) el.scoreConfidence.classList.add("is-none");
+    }
+    if (el.scoreConfidence) el.scoreConfidence.textContent = conf;
+    el.scorePanel.hidden = false;
+  }
 
   function describeDetection(d) {
     const bits = [];
@@ -839,6 +1761,7 @@
       detection = d;
       setDims(d.width, d.height);
       setDetectBadge(d);
+      renderScorePanel(d);
       for (const note of d.notes || []) dbg("detect · " + note);
       dbg(`detect: ${d.width}x${d.height} — ${d.reason}`);
 
@@ -849,7 +1772,7 @@
 
       setDetectStatus(d.chosen ? "ok" : "warn", text);
 
-      if (d.logo) {
+      if (d.logo && !el.pinPosition.checked) {
         el.posSize.value = d.logo.side;
         el.posDx.value = d.width - (d.logo.x + d.logo.side);
         el.posDy.value = d.height - (d.logo.y + d.logo.side);
@@ -1001,8 +1924,78 @@
 
   // ---------- run ----------
 
+  // ---------- progress telemetry & cooperative cancel ----------
+
+  function makeAbortError() {
+    const err = new Error("Cancelled by user");
+    err.code = "OMNI_ABORT";
+    return err;
+  }
+
+  function isAbortError(err) {
+    return !!(err && err.code === "OMNI_ABORT");
+  }
+
+  function showCancelButton(show) {
+    if (!el.cancelRunBtn) return;
+    el.cancelRunBtn.hidden = !show;
+    el.cancelRunBtn.disabled = false;
+    el.cancelRunBtn.textContent = "Cancel";
+  }
+
+  function requestCancelRun() {
+    if (!runState || runState.cancelRequested || !busy) return;
+    runState.cancelRequested = true;
+    if (el.cancelRunBtn) {
+      el.cancelRunBtn.disabled = true;
+      el.cancelRunBtn.textContent = "Cancelling…";
+    }
+    el.stage.textContent = "Cancelling — stopping the encoder…";
+    if (el.topProgress) el.topProgress.classList.remove("active");
+    dbg("cancel requested by user");
+  }
+
+  function updateProgressMeta() {
+    if (!el.progressMeta) return;
+    const rs = runState;
+    if (!rs || el.progressBox.hidden) {
+      el.progressMeta.hidden = true;
+      return;
+    }
+    const now = Date.now();
+    const elapsed = Math.max(0, (now - rs.startedAt) / 1000);
+    const parts = [];
+    const total = rs.totalFrames || (clipMeta && clipMeta.frames) || 0;
+    const fps = rs.fps || (clipMeta && clipMeta.fps) || 0;
+    if (rs.cancelled) {
+      if (total) parts.push(rs.processed ? `Stopped at frame ${rs.processed} / ${total}` : `Stopped before frame 1 of ${total}`);
+      else parts.push("Stopped early");
+      parts.push("Elapsed " + formatClock(elapsed));
+      el.progressMeta.textContent = parts.join(" · ");
+      el.progressMeta.hidden = false;
+      return;
+    }
+    if (total) {
+      if (rs.stage === "process" || rs.stage === "mux" || rs.stage === "done") parts.push(`Frame ${rs.processed || 0} / ${total}`);
+      else parts.push(`0 / ${total} frames`);
+    } else {
+      parts.push("Frames —");
+    }
+    parts.push(fps ? Math.round(fps) + " fps" : "fps —");
+    let etaText;
+    if (rs.stage === "done") etaText = "ETA 0:00";
+    else if (rs.stage === "process" && rs.ratio >= 1) etaText = "ETA 0:00";
+    else if (rs.stage === "process" && rs.etaSec != null) etaText = "ETA " + formatEta(rs.etaSec);
+    else etaText = "ETA estimating…";
+    parts.push(etaText);
+    parts.push("Elapsed " + formatClock(elapsed));
+    el.progressMeta.textContent = parts.join(" · ");
+    el.progressMeta.hidden = false;
+  }
+
   function setProgress(stage, ratio) {
-    lastProgressAt = Date.now();
+    const now = Date.now();
+    lastProgressAt = now;
     stallNoticeAt = 0;
     el.stage.textContent = STAGE_LABELS[stage] || stage || "Working…";
     const pct = Math.round((ratio || 0) * 100);
@@ -1010,9 +2003,41 @@
     el.barFill.style.width = pct + "%";
     if (el.topProgress) {
       el.topProgress.style.width = pct + "%";
-      el.topProgress.classList.toggle("active", !!stage && stage !== "done");
+      el.topProgress.classList.toggle("active", !!stage && stage !== "done" && !(runState && runState.cancelRequested));
     }
     if (stage) el.engineLog.textContent = "engine stage: " + stage;
+    if (runState) {
+      const rs = runState;
+      const r = Math.max(0, Math.min(1, Number(ratio) || 0));
+      if (stage !== rs.stage) {
+        if (stage === "process") {
+          rs.processStartAt = now;
+          rs.processStartRatio = r;
+          rs.etaSec = null;
+        }
+        rs.stage = stage;
+      }
+      rs.ratio = r;
+      if (rs.totalFrames) {
+        rs.processed = stage === "process" ? Math.min(rs.totalFrames, Math.round(r * rs.totalFrames)) : rs.processed;
+      }
+      if (stage === "process" && rs.processStartAt) {
+        const elapsedProc = (now - rs.processStartAt) / 1000;
+        const doneFrac = r - rs.processStartRatio;
+        if (r >= 1) {
+          rs.etaSec = 0;
+        } else if (doneFrac > 0.012 && elapsedProc > 0.25) {
+          const rate = doneFrac / elapsedProc;
+          if (rate > 0) {
+            const inst = (1 - r) / rate;
+            rs.etaSec = rs.etaSec == null ? inst : rs.etaSec * 0.6 + inst * 0.4;
+          }
+        }
+      } else if (stage === "mux" || stage === "done") {
+        rs.etaSec = 0;
+      }
+      updateProgressMeta();
+    }
   }
 
   function selectEngine(d) {
@@ -1027,25 +2052,84 @@
     };
   }
 
+  function qualityLabelNow() {
+    const key = currentPresetKey();
+    const b = el.bitrateMult ? el.bitrateMult.value : "1";
+    return (key ? PRESETS[key].label : "Custom") + " · " + b + "×";
+  }
+
+  function renderResultChips(engineLabel, width, height, elapsedSec, qualityLabel) {
+    if (!el.resultChips) return;
+    el.resultChips.replaceChildren();
+    const chips = [
+      "Engine: " + engineLabel,
+      width && height ? `${width}×${height}` : null,
+      "Quality: " + (qualityLabel || qualityLabelNow()),
+      "Time: " + Number(elapsedSec).toFixed(1) + "s",
+    ].filter(Boolean);
+    for (const text of chips) {
+      const chip = document.createElement("span");
+      chip.className = "chip";
+      chip.textContent = text;
+      el.resultChips.appendChild(chip);
+    }
+    el.resultChips.hidden = false;
+  }
+
   async function run() {
     if (!currentBuffer || busy || batchRunning) return;
     busy = true;
     const startedAt = performance.now();
+    const runQuality = qualityLabelNow();
     lastProgressAt = Date.now();
     stallNoticeAt = 0;
     clearError();
     el.result.hidden = true;
+    if (el.resultCompareBtn) el.resultCompareBtn.hidden = true;
     el.progressBox.hidden = false;
     el.runBtn.disabled = true;
     el.previewBtn.disabled = true;
     el.detectBtn.disabled = true;
+    runState = {
+      startedAt: Date.now(),
+      stage: "detect",
+      ratio: 0,
+      totalFrames: (clipMeta && clipMeta.frames) || 0,
+      fps: (clipMeta && clipMeta.fps) || 0,
+      processed: 0,
+      processStartAt: 0,
+      processStartRatio: 0,
+      etaSec: null,
+      cancelRequested: false,
+      cancelled: false,
+    };
+    showCancelButton(true);
     setProgress("detect", 0);
+
+    // Erasio's engine has no AbortSignal. Throwing from inside onProgress while
+    // it is processing frames sets its decodeError, which the engine rethrows
+    // out of the decode loop — unwinding the encode without touching vendor/.
+    // Once cancel is requested we stop relaying progress to the UI: the
+    // engine's already-queued decoder callbacks keep firing while it unwinds,
+    // and without this guard the bar would race to 100% ("Stopped at frame
+    // 60 / 60") even though those frames were discarded.
+    const engineProgress = ({ stage, ratio }) => {
+      if (runState && runState.cancelRequested) {
+        if (stage === "process" || stage === "mux" || stage === "done") throw makeAbortError();
+        return;
+      }
+      setProgress(stage, ratio);
+    };
+    const checkCancelled = () => {
+      if (runState && runState.cancelRequested) throw makeAbortError();
+    };
 
     try {
       readSettings();
 
       if (!detection) {
         const d = await detectWatermark(true);
+        checkCancelled();
         if (!d && !el.pinPosition.checked && !el.forceRun.checked) {
           throw new Error("no watermark detected — nothing was re-encoded. " +
             "Use Preview cleaned to check the box, pin the position manually, or tick " +
@@ -1066,17 +2150,18 @@
       let height = detection && detection.height;
       if (!width || !height) {
         const frame = await window.__decodeVideoFrame(currentBuffer, 0.05);
+        checkCancelled();
         width = frame.width;
         height = frame.height;
       }
 
       let blob;
+      let runFamily = uiFamily();
       if (useVeo) {
         dbg("engine: Veo wordmark");
+        checkCancelled();
         try {
-          blob = await window.__purifyVeoVideo(currentBuffer, {
-            onProgress: ({ stage, ratio }) => setProgress(stage, ratio),
-          });
+          blob = await window.__purifyVeoVideo(currentBuffer, { onProgress: engineProgress });
         } catch (err) {
           if (err && err.code === "ERASIO_NO_WATERMARK") {
             throw new Error("the Veo wordmark was not found in this clip — pick " +
@@ -1089,25 +2174,38 @@
         // score, two-level opacity, edge rule). We only hand it the family and
         // an optional pinned position.
         const info = applyEngineSettings(width, height);
+        runFamily = info.family;
+        checkCancelled();
         await publishConfig();
+        checkCancelled();
         dbg(`engine: sparkle family=${info.family}` +
           (settings.maskPosition
             ? ` pinned dx=${settings.maskPosition.dx} dy=${settings.maskPosition.dy}`
             : " offsets") +
           ` strength=${settings.baseStrength.toFixed(2)} bitrate=${settings.bitrateMult}x edge=${settings.edgeMode}`);
-        blob = await window.__purifyVideo(currentBuffer, {
-          onProgress: ({ stage, ratio }) => setProgress(stage, ratio),
-        });
+        blob = await window.__purifyVideo(currentBuffer, { onProgress: engineProgress });
         if (info.box) dbg(`box: ${info.box.w}px at ${info.box.x},${info.box.y}`);
       }
+      checkCancelled(); // discard a late result if Cancel landed after the last callback
 
-      const elapsedSec = ((performance.now() - startedAt) / 1000).toFixed(1);
+      const elapsedSec = (performance.now() - startedAt) / 1000;
+      const engineLabel = useVeo ? "Veo wordmark" : (runFamily === "new" ? "2026 sparkle" : "Logo sparkle");
+      resetResultUI();
       if (resultUrl) URL.revokeObjectURL(resultUrl);
       resultUrl = URL.createObjectURL(blob);
       el.download.href = resultUrl;
       const base = (currentFile ? currentFile.name : "video").replace(/\.[^.]+$/, "");
       el.download.download = base + "-nowatermark.mp4";
-      el.resultSize.textContent = `${formatBytes(blob.size)} output · cleaned in ${elapsedSec}s`;
+      el.download.textContent = "Download clean MP4 · " + formatBytes(blob.size);
+      el.resultSize.textContent = currentFile
+        ? `Source ${formatBytes(currentFile.size)} → output ${formatBytes(blob.size)}`
+        : `Output ${formatBytes(blob.size)}`;
+      renderResultChips(engineLabel, width, height, elapsedSec, runQuality);
+      if (el.resultCompareBtn) {
+        el.resultCompareBtn.hidden = false;
+        el.resultCompareBtn.setAttribute("aria-pressed", "false");
+        el.resultCompareBtn.textContent = "Compare with original";
+      }
       if (el.resultVideo) {
         el.resultVideo.src = resultUrl;
         el.resultVideo.hidden = false;
@@ -1124,16 +2222,41 @@
         } catch (err) { /* share is a bonus, never block the download */ }
       }
       setProgress("done", 1);
+      showCancelButton(false);
+      if (runState) {
+        runState.stage = "done";
+        runState.etaSec = 0;
+        if (runState.totalFrames) runState.processed = runState.totalFrames;
+        updateProgressMeta();
+      }
       el.result.hidden = false;
-      if (isTouch) el.result.scrollIntoView({ behavior: "smooth", block: "center" });
+      scrollResultIntoView();
     } catch (err) {
-      const msg = explainError(err);
-      showError("Processing failed: " + msg +
-        (msg.includes("Unsupported dimensions")
-          ? " — this engine is calibrated for 720p / 1080p (16:9 or 9:16) only."
-          : ""));
+      if (isAbortError(err)) {
+        if (runState) {
+          runState.cancelled = true;
+          runState.etaSec = null;
+        }
+        el.stage.textContent = "Cancelled";
+        el.engineLog.textContent = "Run cancelled — nothing was downloaded. You can adjust settings and run again.";
+        if (el.topProgress) {
+          el.topProgress.style.width = "0%";
+          el.topProgress.classList.remove("active");
+        }
+        updateProgressMeta();
+        showCancelButton(false);
+        dbg("run cancelled");
+      } else {
+        const msg = explainError(err);
+        showError("Processing failed: " + msg +
+          (msg.includes("Unsupported dimensions")
+            ? " — this engine is calibrated for 720p / 1080p (16:9 or 9:16) only."
+            : ""));
+        showCancelButton(false);
+      }
     } finally {
       busy = false;
+      runState = null;
       el.runBtn.disabled = false;
       el.previewBtn.disabled = false;
       el.detectBtn.disabled = false;
@@ -1149,6 +2272,221 @@
 
   function outputName(item) {
     return item.name.replace(/\.[^.]+$/, "") + "-nowatermark.mp4";
+  }
+
+  // ---------- batch thumbnails, metadata chips, inline ETA ----------
+
+  function batchChipText(item) {
+    const bits = [];
+    if (item.width && item.height) bits.push(item.width + "×" + item.height);
+    if (item.durationSec != null && isFinite(item.durationSec) && item.durationSec > 0) {
+      bits.push(formatClock(item.durationSec));
+    }
+    return bits.join(" · ");
+  }
+
+  function updateBatchChip(item) {
+    item.chipText = batchChipText(item) || null;
+    if (!item.chipEl) return;
+    item.chipEl.textContent = item.chipText || "";
+    item.chipEl.hidden = !item.chipText;
+  }
+
+  function applyBatchThumb(item) {
+    if (!item.thumb || !item.thumbEl) return;
+    if (item.thumbEl.tagName === "IMG") {
+      if (item.thumbEl.src !== item.thumb) item.thumbEl.src = item.thumb;
+      return;
+    }
+    const img = document.createElement("img");
+    img.className = "batch-thumb";
+    img.alt = "";
+    img.decoding = "async";
+    img.src = item.thumb;
+    item.thumbEl.replaceWith(img);
+    item.thumbEl = img;
+  }
+
+  function enqueueBatchThumb(item) {
+    if (!item || item.thumb || item.thumbQueued) return;
+    item.thumbQueued = true;
+    batchThumbQueue.push(item);
+    pumpBatchThumbs();
+  }
+
+  function pumpBatchThumbs() {
+    if (batchThumbBusy) return;
+    let next = null;
+    while (batchThumbQueue.length) {
+      const candidate = batchThumbQueue.shift();
+      if (batchItems.includes(candidate)) { next = candidate; break; }
+    }
+    if (!next) return;
+    batchThumbBusy = true;
+    loadBatchThumb(next, () => {
+      batchThumbBusy = false;
+      pumpBatchThumbs();
+    });
+  }
+
+  // Detached <video> probe: reads width/height/duration and grabs the first
+  // frame for the queue row. One at a time so phones don't open many decoders.
+  function loadBatchThumb(item, done) {
+    let finished = false;
+    let url = null;
+    let video = null;
+    let timer = 0;
+    const finish = () => {
+      if (finished) return;
+      finished = true;
+      clearTimeout(timer);
+      if (video) {
+        video.onloadedmetadata = null;
+        video.onloadeddata = null;
+        video.oncanplay = null;
+        video.onerror = null;
+        video.removeAttribute("src");
+      }
+      if (url) URL.revokeObjectURL(url);
+      done();
+    };
+    try {
+      url = URL.createObjectURL(item.file);
+      video = document.createElement("video");
+      video.muted = true;
+      video.playsInline = true;
+      video.preload = "auto";
+      video.setAttribute("playsinline", "");
+      video.setAttribute("muted", "");
+      timer = setTimeout(finish, 9000);
+
+      const captureMeta = () => {
+        const w = video.videoWidth || 0;
+        const h = video.videoHeight || 0;
+        const dur = isFinite(video.duration) && video.duration > 0 ? video.duration : 0;
+        let changed = false;
+        if (w && h && (item.width !== w || item.height !== h)) {
+          item.width = w; item.height = h; changed = true;
+        }
+        if (dur && item.durationSec !== dur) { item.durationSec = dur; changed = true; }
+        if (changed) updateBatchChip(item);
+      };
+      const drawThumb = () => {
+        if (finished || item.thumb) return;
+        const w = video.videoWidth || 0;
+        const h = video.videoHeight || 0;
+        if (!w || !h) return;
+        captureMeta();
+        try {
+          const scale = Math.min(1, 144 / w);
+          const cw = Math.max(2, Math.round(w * scale));
+          const ch = Math.max(2, Math.round(h * scale));
+          const canvas = document.createElement("canvas");
+          canvas.width = cw;
+          canvas.height = ch;
+          const ctx = canvas.getContext("2d");
+          ctx.drawImage(video, 0, 0, cw, ch);
+          item.thumb = canvas.toDataURL("image/jpeg", 0.72);
+          applyBatchThumb(item);
+          if (item.durationSec > 0) finish();
+        } catch (err) { /* keep the MP4 placeholder */ }
+      };
+      video.onloadedmetadata = captureMeta;
+      video.onloadeddata = () => { captureMeta(); drawThumb(); };
+      video.oncanplay = () => { captureMeta(); drawThumb(); };
+      video.onerror = () => finish();
+      video.src = url;
+    } catch (err) {
+      finish();
+    }
+  }
+
+  function batchSpeedFactor() {
+    let sumT = 0, sumD = 0;
+    for (const it of batchItems) {
+      if (it.status === "done" && it.elapsedSec != null && it.durationSec > 0) {
+        sumT += it.elapsedSec;
+        sumD += it.durationSec;
+      }
+    }
+    if (sumD > 0) return sumT / sumD;
+    const active = batchItems.find((i) => i.status === "working");
+    if (active && active.durationSec > 0 && active.startedAt &&
+        active.stage === "process" && active.etaSec != null && isFinite(active.etaSec)) {
+      const elapsed = (Date.now() - active.startedAt) / 1000;
+      const estTotal = elapsed + Math.max(0, active.etaSec);
+      if (estTotal > 0) return estTotal / active.durationSec;
+    }
+    return null;
+  }
+
+  function estimateBatchEta() {
+    if (!batchRunning) return null;
+    const now = Date.now();
+    const factor = batchSpeedFactor();
+    const active = batchItems.find((i) => i.status === "working");
+    let total = 0;
+    if (active) {
+      let remain = null;
+      if (active.stage === "process" && active.etaSec != null && isFinite(active.etaSec)) {
+        remain = Math.max(0, active.etaSec) + 0.6; // small mux allowance
+      } else if (factor != null && active.durationSec > 0 && active.startedAt) {
+        const elapsed = (now - active.startedAt) / 1000;
+        remain = Math.max(0, active.durationSec * factor - elapsed);
+      }
+      if (remain == null) return null;
+      total += remain;
+    }
+    let sumKnown = 0, countKnown = 0;
+    for (const it of batchItems) {
+      if (it.durationSec > 0) { sumKnown += it.durationSec; countKnown++; }
+    }
+    const avgDur = countKnown ? sumKnown / countKnown : 0;
+    for (const it of batchItems) {
+      if (it.status !== "queued") continue;
+      if (factor == null) return null;
+      const dur = it.durationSec > 0 ? it.durationSec : avgDur;
+      if (!(dur > 0)) return null;
+      total += dur * factor;
+    }
+    return total;
+  }
+
+  function updateBatchItemMeta(item) {
+    if (!item || !item.metaEl) return;
+    if (item.status !== "working") { item.metaEl.hidden = true; return; }
+    const bits = [];
+    const frames = item.engineFrames || item.frames || 0;
+    if (frames && item.stage === "process") {
+      const done = Math.min(frames, Math.max(0, Math.round((item.engineRatio || 0) * frames)));
+      bits.push(`Frame ${done} / ${frames}`);
+    }
+    if (item.stage === "process") {
+      bits.push(item.etaSec != null ? "ETA ~" + formatEta(item.etaSec) : "ETA estimating…");
+    } else if (item.stage === "mux") {
+      bits.push("ETA ~<1s");
+    }
+    if (item.startedAt) bits.push("Elapsed " + formatClock((Date.now() - item.startedAt) / 1000));
+    if (!bits.length) { item.metaEl.hidden = true; return; }
+    item.metaEl.textContent = bits.join(" · ");
+    item.metaEl.hidden = false;
+  }
+
+  function renderBatchCounts(done, failed, working, queued) {
+    if (!el.batchCounts) return;
+    el.batchCounts.replaceChildren();
+    const add = (cls, text) => {
+      if (el.batchCounts.childNodes.length) el.batchCounts.appendChild(document.createTextNode(" · "));
+      const span = document.createElement("span");
+      span.className = cls;
+      span.textContent = text;
+      el.batchCounts.appendChild(span);
+    };
+    add("count-done", done + " done");
+    if (failed) add("count-failed", failed + " failed");
+    if (working) add("count-working", working + " working");
+    if (queued) add("count-queued", queued + " queued");
+    el.batchCounts.hidden = false;
   }
 
   function acceptFiles(files) {
@@ -1172,20 +2510,41 @@
     addBatchFiles(videos);
   }
 
+  function makeBatchItem(file) {
+    return {
+      file, name: file.name, size: file.size,
+      status: "queued", statusText: null, blob: null, url: null, error: null,
+      durationSec: null, width: null, height: null, frames: 0, fps: 0,
+      thumb: null, thumbQueued: false, chipText: null, chipEl: null, thumbEl: null, metaEl: null,
+      startedAt: 0, elapsedSec: null, ratio: 0, overallRatio: 0, stage: null,
+      etaSec: null, engineStartedAt: 0, engineStartRatio: 0, engineRatio: 0,
+      engineFrames: 0, engineFps: 0,
+    };
+  }
+
   function addBatchFiles(files) {
     for (const file of files) {
-      batchItems.push({
-        file, name: file.name, size: file.size,
-        status: "queued", statusText: null, blob: null, url: null, error: null,
+      const item = makeBatchItem(file);
+      batchItems.push(item);
+      enqueueBatchThumb(item);
+      // Read duration/frame count from the moov box early so the overall ETA
+      // does not have to wait for the sequential thumbnail pass.
+      void readClipMeta(file).then((meta) => {
+        if (!meta || !batchItems.includes(item)) return;
+        if (!(item.durationSec > 0) && meta.duration > 0) item.durationSec = meta.duration;
+        if (!item.frames && meta.frames) item.frames = meta.frames;
+        if (!item.fps && meta.fps) item.fps = meta.fps;
+        updateBatchChip(item);
       });
     }
     batchStopRequested = false;
+    batchStallNote = "";
     resetUI(); // hide the single-file editor and its stale preview
     el.batchCard.hidden = false;
     if (isTouch) el.batchCard.scrollIntoView({ behavior: "smooth", block: "start" });
     showBatchError("");
     renderBatch();
-    updateBatchSummary();
+    updateBatchSummary(true);
     if (!batchRunning) void runBatch();
   }
 
@@ -1198,18 +2557,110 @@
       return;
     }
     renderBatch();
-    updateBatchSummary();
+    updateBatchSummary(true);
+  }
+
+  function resetBatchItemForRetry(item) {
+    if (item.url) { URL.revokeObjectURL(item.url); item.url = null; }
+    item.blob = null;
+    item.status = "queued";
+    item.statusText = null;
+    item.error = null;
+    item.startedAt = 0;
+    item.elapsedSec = null;
+    item.ratio = 0;
+    item.overallRatio = 0;
+    item.stage = null;
+    item.etaSec = null;
+    item.engineStartedAt = 0;
+    item.engineStartRatio = 0;
+    item.engineRatio = 0;
+    item.engineFrames = 0;
+    item.engineFps = 0;
   }
 
   function retryBatchItem(item) {
     if (item.status !== "error") return;
-    item.status = "queued";
-    item.statusText = null;
-    item.error = null;
+    resetBatchItemForRetry(item);
     batchStopRequested = false;
+    batchStallNote = "";
     renderBatch();
-    updateBatchSummary();
+    updateBatchSummary(true);
     if (!batchRunning) void runBatch();
+  }
+
+  function retryFailedBatch() {
+    if (batchRunning) return;
+    let any = false;
+    for (const it of batchItems) {
+      if (it.status !== "error") continue;
+      resetBatchItemForRetry(it);
+      any = true;
+    }
+    if (!any) return;
+    batchStopRequested = false;
+    batchStallNote = "";
+    renderBatch();
+    updateBatchSummary(true);
+    void runBatch();
+  }
+
+  // Pointer-driven reorder via the row's grip handle. Rows shuffle live as the
+  // pointer crosses their midpoints; the DOM order is committed on release.
+  function beginBatchDrag(e, item, handle, row) {
+    if (batchRunning || item.status === "working" || batchItems.length < 2) return;
+    if (e.pointerType === "mouse" && e.button !== 0) return;
+    e.preventDefault();
+    try { handle.setPointerCapture(e.pointerId); } catch (err) { /* not captured */ }
+    batchDrag = { id: e.pointerId, item, handle, row, startY: e.clientY, moved: false };
+    row.classList.add("is-dragging");
+    window.addEventListener("pointermove", moveBatchDrag, { passive: false });
+    window.addEventListener("pointerup", onBatchDragUp);
+    window.addEventListener("pointercancel", onBatchDragCancel);
+  }
+
+  function moveBatchDrag(e) {
+    if (!batchDrag || e.pointerId !== batchDrag.id) return;
+    e.preventDefault();
+    const row = batchDrag.row;
+    if (Math.abs(e.clientY - batchDrag.startY) > 3) batchDrag.moved = true;
+    const others = Array.from(el.batchList.children).filter((r) => r !== row);
+    let beforeEl = null;
+    for (const r of others) {
+      const rect = r.getBoundingClientRect();
+      if (e.clientY < rect.top + rect.height / 2) { beforeEl = r; break; }
+    }
+    if (beforeEl) {
+      if (row.nextElementSibling !== beforeEl) el.batchList.insertBefore(row, beforeEl);
+    } else if (el.batchList.lastElementChild !== row) {
+      el.batchList.appendChild(row);
+    }
+  }
+
+  function onBatchDragUp(e) { endBatchDrag(e, false); }
+  function onBatchDragCancel(e) { endBatchDrag(e, true); }
+
+  function endBatchDrag(e, cancelled) {
+    if (!batchDrag) return;
+    if (e && e.pointerId != null && e.pointerId !== batchDrag.id) return;
+    const info = batchDrag;
+    batchDrag = null;
+    window.removeEventListener("pointermove", moveBatchDrag);
+    window.removeEventListener("pointerup", onBatchDragUp);
+    window.removeEventListener("pointercancel", onBatchDragCancel);
+    info.row.classList.remove("is-dragging");
+    try { info.handle.releasePointerCapture(info.id); } catch (err) { /* ignore */ }
+    if (!cancelled) {
+      const ordered = [];
+      Array.from(el.batchList.children).forEach((r) => {
+        const it = batchItems.find((candidate) => candidate.rowEl === r);
+        if (it) ordered.push(it);
+      });
+      if (ordered.length === batchItems.length) batchItems = ordered;
+      if (info.moved) dbg("batch reordered");
+    }
+    renderBatch();
+    updateBatchSummary(true);
   }
 
   function renderBatch() {
@@ -1218,9 +2669,31 @@
       const row = document.createElement("li");
       row.className = "batch-row " + item.status;
 
-      const icon = document.createElement("span");
-      icon.className = "batch-icon";
-      icon.textContent = "MP4";
+      const drag = document.createElement("button");
+      drag.type = "button";
+      drag.className = "batch-drag";
+      drag.title = "Drag to reorder";
+      drag.setAttribute("aria-label", `Drag to reorder ${item.name}`);
+      const dragLocked = batchRunning || item.status === "working" || batchItems.length < 2;
+      drag.disabled = dragLocked;
+      if (dragLocked) drag.classList.add("is-disabled");
+      drag.innerHTML = '<svg viewBox="0 0 24 24" fill="currentColor" aria-hidden="true"><circle cx="9" cy="6" r="1.5"/><circle cx="15" cy="6" r="1.5"/><circle cx="9" cy="12" r="1.5"/><circle cx="15" cy="12" r="1.5"/><circle cx="9" cy="18" r="1.5"/><circle cx="15" cy="18" r="1.5"/></svg>';
+      drag.addEventListener("pointerdown", (e) => beginBatchDrag(e, item, drag, row));
+
+      let thumbEl;
+      if (item.thumb) {
+        thumbEl = document.createElement("img");
+        thumbEl.className = "batch-thumb";
+        thumbEl.alt = "";
+        thumbEl.decoding = "async";
+        thumbEl.src = item.thumb;
+      } else {
+        thumbEl = document.createElement("span");
+        thumbEl.className = "batch-thumb";
+        thumbEl.textContent = "MP4";
+        thumbEl.setAttribute("aria-hidden", "true");
+      }
+      item.thumbEl = thumbEl;
 
       const info = document.createElement("div");
       info.className = "batch-info";
@@ -1234,13 +2707,24 @@
       status.textContent = statusLabel(item);
       const size = document.createElement("span");
       size.textContent = formatBytes(item.size);
-      sub.append(status, document.createTextNode("·"), size);
+      const chip = document.createElement("span");
+      chip.className = "batch-meta-chip";
+      const chipText = batchChipText(item);
+      chip.textContent = chipText;
+      chip.hidden = !chipText;
+      item.chipEl = chip;
+      sub.append(status, document.createTextNode("·"), size, chip);
       const barBox = document.createElement("div");
       barBox.className = "batch-bar";
       barBox.hidden = item.status !== "working";
       const barFill = document.createElement("div");
+      barFill.style.width = Math.round((item.overallRatio || 0) * 100) + "%";
       barBox.appendChild(barFill);
-      info.append(name, sub, barBox);
+      const meta = document.createElement("span");
+      meta.className = "batch-item-meta";
+      meta.hidden = true;
+      item.metaEl = meta;
+      info.append(name, sub, barBox, meta);
 
       const rowActions = document.createElement("div");
       rowActions.className = "batch-row-actions";
@@ -1262,6 +2746,7 @@
         rowActions.appendChild(retryBtn);
       }
 
+      item.removeEl = null;
       if (item.status !== "working") {
         const removeBtn = document.createElement("button");
         removeBtn.type = "button";
@@ -1270,30 +2755,44 @@
         removeBtn.setAttribute("aria-label", `Remove ${item.name}`);
         removeBtn.addEventListener("click", () => removeBatchItem(item));
         rowActions.appendChild(removeBtn);
+        item.removeEl = removeBtn;
       }
 
-      row.append(icon, info, rowActions);
+      row.append(drag, thumbEl, info, rowActions);
       el.batchList.appendChild(row);
       item.rowEl = row;
       item.statusEl = status;
       item.barBox = barBox;
       item.barFill = barFill;
       item.linkEl = link;
+      if (item.status === "working") updateBatchItemMeta(item);
     });
   }
 
   function setRowStatus(item, status, text) {
+    const prev = item.status;
     item.status = status;
     item.statusText = text || null;
     if (status === "done" || status === "error") {
       renderBatch();
-    } else if (item.rowEl) {
+      updateBatchSummary(true);
+      return;
+    }
+    if (item.rowEl) {
       item.rowEl.className = "batch-row " + status;
       item.statusEl.className = "batch-status " + status;
       item.statusEl.textContent = statusLabel(item);
-      if (status === "working") item.barBox.hidden = false;
+      if (status === "working") {
+        item.barBox.hidden = false;
+        // Rows start life as queued (with a Remove button); hide it while the
+        // engine is working on this file — removeBatchItem() ignores working rows.
+        if (item.removeEl) item.removeEl.hidden = true;
+        updateBatchItemMeta(item);
+      } else if (item.metaEl) {
+        item.metaEl.hidden = true;
+      }
     }
-    updateBatchSummary();
+    updateBatchSummary(prev !== status);
   }
 
   function statusLabel(item) {
@@ -1302,18 +2801,28 @@
   }
 
   function setRowProgress(item, ratio) {
-    if (!item.barBox) return;
+    const r = Math.max(0, Math.min(1, Number(ratio) || 0));
+    item.overallRatio = r;
     lastProgressAt = Date.now();
     stallNoticeAt = 0;
+    if (batchStallNote) batchStallNote = "";
+    if (!item.barBox) return;
     item.barBox.hidden = false;
-    item.barFill.style.width = Math.round(Math.max(0, Math.min(1, ratio || 0)) * 100) + "%";
+    item.barFill.style.width = Math.round(r * 100) + "%";
   }
 
-  function updateBatchSummary() {
+  function updateBatchSummary(force) {
+    if (batchRunning && !force) {
+      const now = Date.now();
+      if (now - lastBatchLiveAt < 250) return;
+    }
+    lastBatchLiveAt = Date.now();
     if (!batchItems.length) {
       el.batchStatus.textContent = "No files queued.";
       el.batchOverall.style.width = "0%";
       el.batchDownloadAll.disabled = true;
+      if (el.batchCounts) { el.batchCounts.replaceChildren(); el.batchCounts.hidden = true; }
+      if (el.batchRetryFailed) { el.batchRetryFailed.hidden = true; el.batchRetryFailed.disabled = false; }
       if (el.batchSaveDir) el.batchSaveDir.hidden = true;
       if (el.batchStop) el.batchStop.hidden = true;
       el.batchClear.disabled = false;
@@ -1322,11 +2831,18 @@
     const total = batchItems.length;
     const done = batchItems.filter((i) => i.status === "done").length;
     const failed = batchItems.filter((i) => i.status === "error").length;
+    const working = batchItems.filter((i) => i.status === "working").length;
     const queued = batchItems.filter((i) => i.status === "queued").length;
     const active = batchItems.find((i) => i.status === "working");
     el.batchOverall.style.width = Math.round(((done + failed) / total) * 100) + "%";
     el.batchDownloadAll.disabled = done === 0;
     el.batchClear.disabled = batchRunning;
+    renderBatchCounts(done, failed, working, queued);
+    if (el.batchRetryFailed) {
+      el.batchRetryFailed.hidden = failed === 0;
+      el.batchRetryFailed.disabled = batchRunning;
+    }
+    if (el.batchDlNote) el.batchDlNote.hidden = false;
 
     if (el.batchSaveDir) {
       el.batchSaveDir.hidden = !(typeof window.showDirectoryPicker === "function" && done > 0);
@@ -1345,18 +2861,42 @@
       }
     }
 
-    el.batchStatus.textContent = active
-      ? `Processing ${batchItems.indexOf(active) + 1} of ${total}: ${active.name}`
-      : batchRunning
-        ? `Starting next file… (${done + failed}/${total} finished)`
-        : queued > 0
-          ? `Paused — ${done} cleaned, ${queued} queued out of ${total}.`
-          : `Finished — ${done} cleaned, ${failed} failed out of ${total}.`;
+    let statusText;
+    if (batchStallNote) {
+      statusText = batchStallNote;
+    } else if (active) {
+      statusText = `Processing ${batchItems.indexOf(active) + 1} of ${total}: ${active.name}`;
+    } else if (batchRunning) {
+      statusText = `Starting next file… (${done + failed}/${total} finished)`;
+    } else if (queued > 0) {
+      statusText = `Paused — ${done} cleaned, ${queued} queued out of ${total}.`;
+    } else {
+      statusText = `Finished — ${done} cleaned, ${failed} failed out of ${total}.`;
+    }
+    if (batchRunning && !batchStallNote) {
+      const eta = estimateBatchEta();
+      statusText += eta == null ? " · Overall ETA estimating…" : ` · Overall ETA ~${formatEta(eta)}`;
+      if (batchStartedAt) statusText += ` · Elapsed ${formatClock((Date.now() - batchStartedAt) / 1000)}`;
+    }
+    if (el.batchStatus.textContent !== statusText) el.batchStatus.textContent = statusText;
   }
 
   async function processBatchItem(item) {
-    lastProgressAt = Date.now();
+    const startedAt = Date.now();
+    item.startedAt = startedAt;
+    item.elapsedSec = null;
+    item.ratio = 0;
+    item.overallRatio = 0;
+    item.stage = null;
+    item.etaSec = null;
+    item.engineStartedAt = 0;
+    item.engineStartRatio = 0;
+    item.engineRatio = 0;
+    item.engineFrames = 0;
+    item.engineFps = 0;
+    lastProgressAt = startedAt;
     stallNoticeAt = 0;
+    batchStallNote = "";
     setRowStatus(item, "working", "Reading…");
     setRowProgress(item, 0);
     try {
@@ -1364,6 +2904,11 @@
       const buffer = await item.file.arrayBuffer();
       const frame = await window.__decodeVideoFrame(buffer, 0.05);
       const width = frame.width, height = frame.height;
+      if (item.width !== width || item.height !== height) {
+        item.width = width;
+        item.height = height;
+        updateBatchChip(item);
+      }
 
       setRowStatus(item, "working", "Detecting…");
       setRowProgress(item, 0.08);
@@ -1387,7 +2932,33 @@
       if (!useVeo && !useSparkle) throw new Error("no watermark detected — nothing was re-encoded");
 
       const onEngineProgress = ({ stage, ratio }) => {
-        setRowProgress(item, 0.3 + (ratio || 0) * 0.7);
+        const now = Date.now();
+        const r = Math.max(0, Math.min(1, Number(ratio) || 0));
+        if (stage !== item.stage) {
+          if (stage === "process") {
+            item.engineStartedAt = now;
+            item.engineStartRatio = r;
+            item.etaSec = null;
+          }
+          item.stage = stage;
+        }
+        item.engineRatio = r;
+        if (stage === "process" && item.engineStartedAt) {
+          const elapsedProc = (now - item.engineStartedAt) / 1000;
+          const doneFrac = r - item.engineStartRatio;
+          if (r >= 1) {
+            item.etaSec = 0;
+          } else if (doneFrac > 0.012 && elapsedProc > 0.25) {
+            const rate = doneFrac / elapsedProc;
+            if (rate > 0) {
+              const inst = (1 - r) / rate;
+              item.etaSec = item.etaSec == null ? inst : item.etaSec * 0.6 + inst * 0.4;
+            }
+          }
+        } else if (stage === "mux" || stage === "done") {
+          item.etaSec = 0;
+        }
+        setRowProgress(item, 0.3 + r * 0.7);
         setRowStatus(item, "working", (STAGE_LABELS[stage] || stage || "Processing").replace("…", ""));
       };
 
@@ -1409,11 +2980,16 @@
 
       item.blob = blob;
       item.url = URL.createObjectURL(blob);
+      item.elapsedSec = (Date.now() - startedAt) / 1000;
+      item.etaSec = 0;
+      item.stage = "done";
       setRowProgress(item, 1);
       setRowStatus(item, "done", "Done · " + formatBytes(blob.size));
     } catch (err) {
       const msg = explainError(err);
       item.error = msg;
+      item.elapsedSec = (Date.now() - startedAt) / 1000;
+      item.etaSec = null;
       setRowStatus(item, "error", msg.length > 90 ? msg.slice(0, 90) + "…" : msg);
       dbg(`batch ${item.name} FAILED: ${msg}`);
     }
@@ -1422,27 +2998,33 @@
   async function runBatch() {
     if (batchRunning) return;
     batchRunning = true;
+    if (!batchStartedAt) batchStartedAt = Date.now();
+    batchStallNote = "";
+    lastProgressAt = Date.now();
+    stallNoticeAt = 0;
     renderBatch();
-    updateBatchSummary();
+    updateBatchSummary(true);
     try {
       while (!batchStopRequested) {
         const item = batchItems.find((i) => i.status === "queued");
         if (!item) break;
-        renderBatch();
         await processBatchItem(item);
+        updateBatchSummary(true);
       }
     } finally {
       batchRunning = false;
       batchStopRequested = false;
+      batchStartedAt = 0;
+      batchStallNote = "";
       renderBatch();
-      updateBatchSummary();
+      updateBatchSummary(true);
     }
   }
 
   function toggleBatchStopOrResume() {
     if (batchRunning) {
       batchStopRequested = true;
-      updateBatchSummary();
+      updateBatchSummary(true);
       return;
     }
     const hasQueued = batchItems.some((i) => i.status === "queued");
@@ -1485,11 +3067,18 @@
     if (batchRunning) return;
     for (const item of batchItems) if (item.url) URL.revokeObjectURL(item.url);
     batchItems = [];
+    batchThumbQueue = [];
     batchStopRequested = false;
+    batchStallNote = "";
+    batchStartedAt = 0;
     el.batchList.replaceChildren();
     el.batchCard.hidden = true;
     el.batchOverall.style.width = "0%";
     el.batchDownloadAll.disabled = true;
+    if (el.batchCounts) { el.batchCounts.replaceChildren(); el.batchCounts.hidden = true; }
+    if (el.batchRetryFailed) { el.batchRetryFailed.hidden = true; el.batchRetryFailed.disabled = false; }
+    if (el.batchStop) el.batchStop.hidden = true;
+    if (el.batchSaveDir) el.batchSaveDir.hidden = true;
     showBatchError("");
     resetUI();
   }
@@ -1659,6 +3248,7 @@
 
     if (el.batchStop) el.batchStop.addEventListener("click", toggleBatchStopOrResume);
     if (el.batchSaveDir) el.batchSaveDir.addEventListener("click", saveBatchToFolder);
+    if (el.batchRetryFailed) el.batchRetryFailed.addEventListener("click", retryFailedBatch);
     el.batchDownloadAll.addEventListener("click", downloadAll);
     el.batchClear.addEventListener("click", clearBatch);
     el.resetBtn.addEventListener("click", resetUI);
@@ -1667,22 +3257,83 @@
     el.cleanPreviewBtn.addEventListener("click", cleanPreview);
     el.runBtn.addEventListener("click", run);
     el.applyBtn.addEventListener("click", applySettings);
-    el.compareRange.addEventListener("input", () => setCompare(el.compareRange.value));
+    if (el.cancelRunBtn) el.cancelRunBtn.addEventListener("click", requestCancelRun);
+    if (el.resultCompareBtn) {
+      el.resultCompareBtn.addEventListener("click", () => {
+        setResultCompare(!el.result.classList.contains("is-comparing"));
+      });
+    }
+    el.compareRange.addEventListener("input", () => setCompare(el.compareRange.value, true));
 
     if (el.zoomBtn) {
       el.zoomBtn.addEventListener("click", () => setZoom(!zoomed));
     }
-    if (el.frameTime) {
-      el.frameTime.addEventListener("input", () => {
-        if (el.frameTimeVal) el.frameTimeVal.textContent = el.frameTime.value + "%";
+    if (el.viewModes) {
+      el.viewModes.addEventListener("click", (e) => {
+        const btn = e.target && e.target.closest ? e.target.closest(".mode-btn") : null;
+        if (btn && el.viewModes.contains(btn)) setViewMode(btn.dataset.view);
       });
+    }
+    if (el.peekBtn) {
+      el.peekBtn.addEventListener("pointerdown", startPeek);
+      el.peekBtn.addEventListener("pointerup", stopPeek);
+      el.peekBtn.addEventListener("pointercancel", stopPeek);
+      el.peekBtn.addEventListener("lostpointercapture", stopPeek);
+      el.peekBtn.addEventListener("contextmenu", (e) => e.preventDefault());
+      el.peekBtn.addEventListener("keydown", (e) => {
+        if (e.key === " " || e.key === "Enter") {
+          if (!e.repeat) {
+            e.preventDefault();
+            startPeek();
+          }
+        }
+      });
+      el.peekBtn.addEventListener("keyup", (e) => {
+        if (e.key === " " || e.key === "Enter") {
+          e.preventDefault();
+          stopPeek();
+        }
+      });
+      el.peekBtn.addEventListener("blur", () => stopPeek());
+    }
+    if (el.pinPickBtn) el.pinPickBtn.addEventListener("click", () => setPinArmed(!pinArmed));
+    if (el.pinBox) el.pinBox.addEventListener("pointerdown", (e) => beginPinDrag(e, "move"));
+    if (el.pinHandle) {
+      el.pinHandle.addEventListener("pointerdown", (e) => {
+        e.stopPropagation();
+        beginPinDrag(e, "resize");
+      });
+    }
+    el.compare.addEventListener("pointerdown", onComparePointerDown);
+    window.addEventListener("pointermove", (e) => {
+      if (pinDrag) movePinDrag(e);
+      if (panDrag) onComparePointerMove(e);
+    }, { passive: false });
+    window.addEventListener("pointerup", (e) => {
+      if (pinDrag) endPinDrag(e, false);
+      if (panDrag) onComparePointerUp(e);
+    });
+    window.addEventListener("pointercancel", (e) => {
+      if (pinDrag) endPinDrag(e, true);
+      if (panDrag) onComparePointerCancel(e);
+    });
+
+    if (el.frameTime) {
+      el.frameTime.addEventListener("input", updateFrameReadout);
       el.frameTime.addEventListener("change", scrubFrame);
     }
 
+    if (el.presetButtons) {
+      el.presetButtons.addEventListener("click", (e) => {
+        const btn = e.target && e.target.closest ? e.target.closest(".preset-btn") : null;
+        if (btn) applyPreset(btn.dataset.preset);
+      });
+    }
     [el.strength, el.cleanup].forEach((input) =>
       input.addEventListener("input", () => {
         syncLabels();
-        saveStoredSettings();
+        syncPresetUI();
+        readSettings();
       })
     );
     [el.edgeMode, el.bitrateMult, el.forceRun].forEach((ctrl) => {
@@ -1690,13 +3341,35 @@
       ctrl.addEventListener("change", () => {
         syncLabels();
         readSettings();
-        saveStoredSettings();
+        syncPresetUI();
       });
     });
     el.engineMode.addEventListener("change", () => {
       detection = null;
       el.applyStatus.textContent = "";
-      saveStoredSettings();
+      readSettings();
+      syncPresetUI();
+    });
+    [el.posDx, el.posDy, el.posSize].forEach((input) => {
+      if (input) input.addEventListener("input", onPinFieldEdit);
+    });
+    el.pinPosition.addEventListener("change", () => {
+      syncPinOverlay();
+      schedulePinPreview(120);
+    });
+
+    // "?" help tooltips: hover/focus on desktop, tap to open on touch.
+    document.addEventListener("click", (e) => {
+      const tip = e.target && e.target.closest ? e.target.closest(".tip-btn") : null;
+      document.querySelectorAll(".tip-btn.is-open").forEach((b) => {
+        if (b !== tip) b.classList.remove("is-open");
+      });
+      if (tip) tip.classList.toggle("is-open");
+    });
+    document.addEventListener("keydown", (e) => {
+      if (e.key === "Escape") {
+        document.querySelectorAll(".tip-btn.is-open").forEach((b) => b.classList.remove("is-open"));
+      }
     });
   }
 
@@ -1707,9 +3380,29 @@
     stallNoticeAt = Date.now();
     const note = "No progress for 2 minutes — this device's encoder may be stuck. Keep " +
       "waiting, or reload the page and try a shorter 720p clip.";
-    if (batchRunning) el.batchStatus.textContent = note;
-    else el.engineLog.textContent = note;
+    if (batchRunning) {
+      batchStallNote = note;
+      updateBatchSummary(true);
+    } else {
+      el.engineLog.textContent = note;
+    }
     dbg("stall warning: no engine progress for 2 minutes");
+  }
+
+  // 500 ms heartbeat: keeps elapsed timers and live ETAs ticking between
+  // engine callbacks (single-file progress meta + batch per-row/overall meta).
+  function tickLive() {
+    if (runState && busy) updateProgressMeta();
+    if (batchRunning) {
+      const active = batchItems.find((i) => i.status === "working");
+      if (active) updateBatchItemMeta(active);
+      updateBatchSummary();
+    }
+  }
+
+  function syncHowDetails() {
+    if (!el.howDetails) return;
+    el.howDetails.open = !mobileQuery.matches;
   }
 
   (async function init() {
@@ -1717,15 +3410,32 @@
     loadStoredSettings();
     syncLabels();
     readSettings();
-    setCompare(50);
+    savedSnapshot = settingSnapshot();
+    syncPresetUI();
+    setCompare(50, false);
+    setViewMode("split");
+    syncHowDetails();
+    if (mobileQuery.addEventListener) mobileQuery.addEventListener("change", syncHowDetails);
+    else if (mobileQuery.addListener) mobileQuery.addListener(syncHowDetails);
     adaptForTouch();
     bindEvents();
+    bindResultVideoSync();
     setInterval(watchForStall, 10000);
+    setInterval(tickLive, 500);
+    // Relay the engine tuning right away instead of waiting for the capability
+    // probe: on some machines the first VideoEncoder.isConfigSupported() call
+    // takes many seconds, and the engine warns if tuning arrives after 3 s.
+    let configError = null;
+    const configPromise = (typeof window.__erasioDetect === "object" &&
+      window.__erasioDetect && typeof window.__erasioDetect.loadNewMaps === "function")
+      ? publishConfig().catch((err) => { configError = err; })
+      : null;
     const ok = await checkSupport();
     if (!ok) return;
-    try {
-      await publishConfig();
-    } catch (err) {
+    if (!configPromise) return;
+    await configPromise;
+    if (configError) {
+      const err = configError;
       showError("Could not initialise watermark maps: " + (err && err.message ? err.message : String(err)));
     }
   })();
