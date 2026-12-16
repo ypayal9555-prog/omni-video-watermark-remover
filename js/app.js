@@ -1454,6 +1454,7 @@
     if (!el.mobileBar) return;
     if (!canProcess) { el.mobileBar.hidden = true; return; }
     let mode = "";
+    let batchAction = "";
     let text = "";
     let tone = "";
     let actionText = "";
@@ -1464,9 +1465,11 @@
       mode = "batch";
       actionText = "Open queue";
       const total = batchItems.length;
-      const done = batchItems.filter((i) => i.status === "done").length;
+      const doneItems = batchItems.filter((i) => i.status === "done");
+      const done = doneItems.length;
       const failed = batchItems.filter((i) => i.status === "error").length;
       const working = batchItems.find((i) => i.status === "working");
+      const hasQueued = batchItems.some((i) => i.status === "queued");
       const pct = Math.round(((done + failed) / Math.max(1, total)) * 100);
       if (batchRunning && working) {
         tone = "busy";
@@ -1474,12 +1477,17 @@
       } else if (batchRunning) {
         tone = "busy";
         text = `Batch · ${pct}%`;
-      } else if (batchItems.some((i) => i.status === "queued")) {
+      } else if (hasQueued) {
         tone = "warn";
         text = `Paused · ${done}/${total} cleaned`;
       } else {
         tone = failed ? "warn" : "ok";
         text = `Batch done · ${done} cleaned${failed ? " · " + failed + " failed" : ""}`;
+        const ready = doneItems.filter((i) => i.url);
+        if (ready.length > 0) {
+          actionText = ready.length === 1 ? "Download" : "Download all";
+          batchAction = "download";
+        }
       }
     } else if (!el.fileCard.hidden) {
       mode = "single";
@@ -1511,6 +1519,7 @@
 
     el.mobileBar.hidden = false;
     el.mobileBar.dataset.mode = mode;
+    el.mobileBar.dataset.batchAction = batchAction;
     if (el.mobileBarText && el.mobileBarText.textContent !== text) el.mobileBarText.textContent = text;
     if (el.mobileBarDot) {
       el.mobileBarDot.className = "mobile-bar-dot" +
@@ -1529,6 +1538,10 @@
   function onMobileBarAction() {
     if (!el.mobileBar) return;
     if (el.mobileBar.dataset.mode === "batch") {
+      if (el.mobileBar.dataset.batchAction === "download") {
+        downloadAll();
+        return;
+      }
       el.batchCard.scrollIntoView({ behavior: isTouch ? "smooth" : "auto", block: "start" });
       return;
     }
@@ -3644,7 +3657,9 @@
       a.click();
       a.remove();
     }
-    el.batchStatus.textContent = `Started ${items.length} separate downloads — allow multiple downloads if Chrome asks.`;
+    el.batchStatus.textContent = items.length === 1
+      ? `Started download · ${Array.from(used)[0]}`
+      : `Started ${items.length} separate downloads — allow multiple downloads if Chrome asks.`;
   }
 
   // ---------- paste ----------
