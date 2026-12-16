@@ -2318,6 +2318,7 @@
     .pin-handle { right: -26px; bottom: -26px; width: 34px; height: 34px; }
     .pin-handle::after { width: 22px; height: 22px; }
     .pin-handle::before { left: 7px; top: 7px; width: 8px; height: 8px; }
+    .pin-box::before { content: ""; position: absolute; inset: -12px; }
     .how-details > summary { min-block-size: 46px; }
     .batch-drag { width: 32px; min-height: 44px; }
   }
@@ -2381,9 +2382,9 @@
 
     .compare-bar { padding: 8px; }
     .compare-row { gap: 6px; }
-    /* Phone matches the laptop look exactly: square pin box, same knob size. */
+    /* Phone matches the laptop square pin box; touch knob stays 44px via coarse-pointer rule. */
     .pin-box { border-radius: 3px; box-shadow: 0 0 0 1px rgba(100, 116, 139, 0.55), 0 0 14px -4px rgba(255, 255, 255, 0.6), inset 0 0 0 1px rgba(100, 116, 139, 0.25); }
-    .compare-knob { width: 34px; height: 34px; }
+    .tip-btn::after { left: -95px; width: min(240px, calc(100vw - 64px)); }
     .scrub-label { font-size: 0.66rem; }
     .pin-label { font-size: 0.52rem; }
   }

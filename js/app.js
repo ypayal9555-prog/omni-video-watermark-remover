@@ -238,7 +238,7 @@
       strength: "1",
       edgeMode: "auto",
       cleanup: "0.6",
-      help: "Balanced matches Erasio's default encode.",
+      help: "Balanced uses the default encode calibration.",
     },
     max: {
       label: "Max Quality",

@@ -15,7 +15,7 @@
   <meta name="twitter:title" content="Omni Purify — video watermark studio" />
   <meta name="twitter:description" content="Remove the visible Gemini / Omni sparkle and Veo wordmark from 720p / 1080p MP4s. 100% local, no uploads." />
   <link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24'%3E%3Crect width='24' height='24' rx='6' fill='%230b0d10'/%3E%3Cpath fill='%2314f1c9' d='M12 3.2c.52 4.1 3.7 7.28 7.8 7.8-4.1.52-7.28 3.7-7.8 7.8-.52-4.1-3.7-7.28-7.8-7.8 4.1-.52 7.28-3.7 7.8-7.8Z'/%3E%3C/svg%3E" />
-  <link rel="stylesheet" href="styles.css?v=studio15" />
+  <link rel="stylesheet" href="styles.css?v=studio16" />
 </head>
 <body>
   <a href="#main-content" class="skip-link visually-hidden">Skip to workspace</a>
@@ -386,10 +386,10 @@
                 </div>
                 <div class="preset-buttons" id="presetButtons" role="group" aria-label="Quality preset">
                   <button type="button" class="preset-btn" data-preset="fast" aria-pressed="false" title="Smaller file and quicker encode (0.8× bitrate, lighter edge blend)">Fast<small>Quick share</small></button>
-                  <button type="button" class="preset-btn" data-preset="balanced" aria-pressed="true" title="Erasio's default balance (1.0× bitrate, 0.60 edge blend)">Balanced<small>Everyday</small></button>
+                  <button type="button" class="preset-btn" data-preset="balanced" aria-pressed="true" title="Studio default balance (1.0× bitrate, 0.60 edge blend)">Balanced<small>Everyday</small></button>
                   <button type="button" class="preset-btn" data-preset="max" aria-pressed="false" title="Highest detail output (1.35× bitrate, stronger edge blend)">Max<small>Archive</small></button>
                 </div>
-                <p class="muted small preset-help" id="presetHelp">Balanced matches Erasio's default encode.</p>
+                <p class="muted small preset-help" id="presetHelp">Balanced uses the default encode calibration.</p>
               </div>
 
               <p class="muted small">
@@ -428,7 +428,7 @@
                 <div class="field">
                   <label for="strength">
                     <span class="label-with-tip">Removal strength
-                      <button type="button" class="tip-btn" aria-label="About removal strength" data-tip="Scales how strongly the reverse alpha blend is subtracted. 1.00× matches Erasio's calibration; lower it if edges look over-corrected, raise it slightly if a ghost remains.">?</button>
+                      <button type="button" class="tip-btn" aria-label="About removal strength" data-tip="Scales how strongly the reverse alpha blend is subtracted. 1.00× is the default calibration; lower it if edges look over-corrected, raise it slightly if a ghost remains.">?</button>
                     </span>
                     <span class="val" id="strengthVal">1.00&times;</span>
                   </label>
