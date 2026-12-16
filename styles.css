@@ -2172,6 +2172,9 @@
 
     .compare-bar { padding: 8px; }
     .compare-row { gap: 6px; }
+    /* Phone matches the laptop look exactly: square pin box, same knob size. */
+    .pin-box { border-radius: 3px; box-shadow: 0 0 0 1px rgba(100, 116, 139, 0.55), 0 0 14px -4px rgba(255, 255, 255, 0.6), inset 0 0 0 1px rgba(100, 116, 139, 0.25); }
+    .compare-knob { width: 34px; height: 34px; }
     .scrub-label { font-size: 0.66rem; }
     .pin-label { font-size: 0.52rem; }
   }
